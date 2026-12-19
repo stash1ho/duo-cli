@@ -6,7 +6,10 @@
 | --- | --- |
 | Строковый редактор, история ввода, вложения | `app/input/` |
 | Горячие клавиши и мышь | `app/events/`, затем `app/modals/` |
-| Slash-команды, действия, Bash | `app/commands/` |
+| Slash-команды, действия, Bash | `app/commands/`, `backend/bash.rs` |
+| Автодополнение `/` и `@` | `complete.rs` |
+| Общие типы и квоты | `types.rs`, `quota.rs` |
+| CLI и точка входа | `main.rs` |
 | Внешний вид | `ui/`, `theme.rs` |
 | Лента сообщений | `ui/chat_feed/` |
 | Markdown и переносы | `ui/markdown/` |

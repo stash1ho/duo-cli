@@ -6,6 +6,9 @@
 flowchart TD
     main --> app
     main --> platform
+    main --> config
+    main --> theme
+    main --> types
     app --> ui
     app --> platform
     app --> store
@@ -13,20 +16,38 @@ flowchart TD
     app --> backend
     app --> quota
     app --> config
+    app --> complete
+    app --> theme
+    app --> types
     orchestrator --> backend
+    orchestrator --> config
+    orchestrator --> store
+    orchestrator --> types
     backend --> agy["agy / ACP"]
     backend --> codex["codex / app-server"]
+    backend --> shared["backend/shared"]
     backend --> bash
     backend --> config
+    backend --> store
+    backend --> types
     config --> store
+    config --> types
     ui --> config
     ui --> markdown
-    markdown --> sanitize
+    ui --> complete
+    ui --> quota
     ui --> theme
     ui --> store
+    ui --> types
+    markdown --> sanitize
+    markdown --> store
+    markdown --> theme
+    markdown --> types
     platform --> store
+    platform --> ui
     store --> types
-    backend --> types
+    complete --> types
+    quota --> types
 ```
 
 ## Карта исходников
