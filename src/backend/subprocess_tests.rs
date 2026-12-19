@@ -44,7 +44,6 @@ async fn exchange(agent: AgentKind, script: &str, decision: &str) -> Vec<Value> 
         prompt: "привет".into(),
         images: vec![image.display().to_string()],
         agy_orch_planner: None,
-        agy_orch_executor: None,
     };
     let (tx, mut rx) = mpsc::unbounded_channel();
     let (_cancel, cancel_rx) = watch::channel(false);
@@ -178,7 +177,6 @@ echo '{{\"id\":4,\"result\":{{}}}}'
         prompt: "hi".into(),
         images: Vec::new(),
         agy_orch_planner: None,
-        agy_orch_executor: None,
     };
     let (tx, mut rx) = mpsc::unbounded_channel();
     let (cancel_tx, cancel_rx) = watch::channel(false);
@@ -228,7 +226,6 @@ sleep 5
         prompt: "hi".into(),
         images: Vec::new(),
         agy_orch_planner: None,
-        agy_orch_executor: None,
     };
     let (tx2, mut rx2) = mpsc::unbounded_channel();
     let (cancel_tx2, cancel_rx2) = watch::channel(false);

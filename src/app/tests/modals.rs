@@ -57,7 +57,7 @@ fn diff_modal_c_copies_current_diff_entry() {
     app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
     assert_eq!(app.notice.as_deref(), Some("Diff скопирован"));
 
-    app.notice = None;
+    app.clear_notice();
     app.handle_key(KeyEvent::new(KeyCode::Char('с'), KeyModifiers::NONE));
     assert_eq!(app.notice.as_deref(), Some("Diff скопирован"));
 }

@@ -3,7 +3,7 @@ pub fn short_link_label(url: &str) -> String {
     let trimmed = url.trim();
     let short = if let Some(rest) = trimmed.strip_prefix("file://") {
         let rest = rest.strip_prefix("localhost").unwrap_or(rest);
-        let decoded = crate::store::percent_decode(rest);
+        let decoded = crate::types::percent_decode(rest);
         let (path_part, frag) = match decoded.split_once('#') {
             Some((p, f)) => (p, Some(f)),
             None => (decoded.as_str(), None),

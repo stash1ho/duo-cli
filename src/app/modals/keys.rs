@@ -8,22 +8,24 @@ impl App {
         self.modals.keys_modal.open_with(&self.base_config);
     }
 
+    fn revert_keys_modal(&mut self) {
+        if let Some(p) = self.modals.keys_modal.original_profile.take() {
+            self.base_config.keymap_profile = p;
+        }
+        if let Some(c) = self.modals.keys_modal.original_custom.take() {
+            self.base_config.custom_keybinds = c;
+        }
+        self.reload_project_config(false);
+        self.modals.keys_modal.open = false;
+    }
+
     pub(in crate::app) fn handle_keys_modal_key(&mut self, key: KeyEvent) {
         if key.kind == KeyEventKind::Release {
             return;
         }
         let is_press = key.kind == KeyEventKind::Press;
         match key.code {
-            KeyCode::Esc if is_press => {
-                if let Some(p) = self.modals.keys_modal.original_profile.take() {
-                    self.base_config.keymap_profile = p;
-                }
-                if let Some(c) = self.modals.keys_modal.original_custom.take() {
-                    self.base_config.custom_keybinds = c;
-                }
-                self.reload_project_config(false);
-                self.modals.keys_modal.open = false;
-            }
+            KeyCode::Esc if is_press => self.revert_keys_modal(),
             KeyCode::Enter if is_press => {
                 let save_custom = self.modals.keys_modal.active_tab == KeysTab::Customize;
                 self.modals.keys_modal.open = false;
@@ -87,14 +89,7 @@ impl App {
             KeyCode::Char('q' | 'й')
                 if is_press && self.modals.keys_modal.active_tab != KeysTab::Customize =>
             {
-                if let Some(p) = self.modals.keys_modal.original_profile.take() {
-                    self.base_config.keymap_profile = p;
-                }
-                if let Some(c) = self.modals.keys_modal.original_custom.take() {
-                    self.base_config.custom_keybinds = c;
-                }
-                self.reload_project_config(false);
-                self.modals.keys_modal.open = false;
+                self.revert_keys_modal();
             }
             _ => {}
         }

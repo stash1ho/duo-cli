@@ -80,7 +80,7 @@ impl App {
                 command,
                 result,
             } => {
-                if turn_id != self.agent.active_turn_id {
+                if !self.agent.is_current_turn(turn_id) {
                     return;
                 }
                 self.agent.busy_label = None;
@@ -102,7 +102,7 @@ impl App {
     }
 
     fn single_event(&mut self, turn_id: u64, agent: AgentKind, bev: BackendEvent) {
-        if turn_id != self.agent.active_turn_id {
+        if !self.agent.is_current_turn(turn_id) {
             return;
         }
         if let BackendEvent::SteerFallback(steer) = bev {
@@ -129,11 +129,7 @@ impl App {
         let succeeded = matches!(bev, BackendEvent::Done { .. });
         let finished = self.apply_backend_event(agent, bev);
         if finished {
-            let turn_secs = self
-                .agent
-                .turn_started_at
-                .map(|t| t.elapsed().as_secs())
-                .unwrap_or(0);
+            let turn_secs = self.agent.metrics.elapsed_secs_u64().unwrap_or(0);
             self.agent.busy_label = None;
             self.agent.streaming_msg_idx = None;
             self.agent.cancel_tx = None;

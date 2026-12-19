@@ -54,9 +54,7 @@ pub fn render_app(
         indent_cont,
     );
     let max_input_h = (root.height / 3).clamp(4, 12);
-    let overlay_active = view.active_permission.is_some()
-        || view.active_question.is_some()
-        || view.active_plan_confirm.is_some();
+    let overlay_active = view.any_overlay_open();
 
     let bottom_box_height = if let Some(ref perm) = view.active_permission {
         (perm.options.len() as u16 + 5).clamp(6, 12)
@@ -138,13 +136,7 @@ pub fn render_app(
     if attach_height > 0 {
         render_pending_images_bar(f, chunks[5], view.pending_images, view.theme);
     }
-    let modal_open = view.chat_list.open
-        || view.model_picker.open
-        || view.usage_modal.open
-        || view.theme_picker.open
-        || view.settings_modal.open
-        || view.diff_modal.open
-        || view.keys_modal.open;
+    let modal_open = view.any_modal_open();
     let (cursor_pos, input_render) = if let Some(ref perm) = view.active_permission {
         render_permission_overlay(f, chunks[6], perm, view.theme, border_type);
         (None, InputRenderResult::default())

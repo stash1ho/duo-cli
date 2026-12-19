@@ -1,3 +1,4 @@
+use crate::types::percent_decode;
 use chrono::{DateTime, Local};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -5,26 +6,6 @@ use std::fs;
 use std::io::BufRead;
 use std::io::BufReader;
 use std::path::Path;
-
-pub(crate) fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
-                if let Ok(val) = u8::from_str_radix(hex, 16) {
-                    out.push(val);
-                    i += 3;
-                    continue;
-                }
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
 
 pub(crate) fn normalize_workspace_path(p: &str) -> String {
     let stripped = p.trim().strip_prefix("file://").unwrap_or(p.trim());

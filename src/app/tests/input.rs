@@ -128,8 +128,8 @@ fn test_extract_selected_text_single_and_multiline() {
 #[test]
 fn test_ctrl_c_copies_selection_without_quitting() {
     let mut app = make_test_app();
-    app.feed_rect = Rect::new(1, 2, 30, 2);
-    app.feed_rows = vec![
+    app.viewport.feed_rect = Rect::new(1, 2, 30, 2);
+    app.viewport.feed_rows = vec![
         SelectableRow {
             text: "hello duo".to_string(),
             ..Default::default()
@@ -230,8 +230,8 @@ fn test_input_mouse_and_keyboard_selection_copy() {
     assert_eq!(app.input.lines, vec!["z"]);
 
     // Soft-wrapped input mouse selection unwraps properly via input_rect + input_rows.
-    app.input_rect = Rect::new(1, 20, 30, 2);
-    app.input_rows = vec![
+    app.viewport.input_rect = Rect::new(1, 20, 30, 2);
+    app.viewport.input_rows = vec![
         SelectableRow {
             text: "> нужно".to_string(),
             join_prev: RowWrapJoin::Newline,

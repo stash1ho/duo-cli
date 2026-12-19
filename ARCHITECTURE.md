@@ -27,7 +27,6 @@ flowchart TD
     backend --> codex["codex / app-server"]
     backend --> shared["backend/shared"]
     backend --> bash
-    backend --> config
     backend --> store
     backend --> types
     config --> store
@@ -35,16 +34,13 @@ flowchart TD
     ui --> config
     ui --> markdown
     ui --> complete
-    ui --> quota
     ui --> theme
     ui --> store
     ui --> types
     markdown --> sanitize
-    markdown --> store
     markdown --> theme
     markdown --> types
-    platform --> store
-    platform --> ui
+    platform --> types
     store --> types
     complete --> types
     quota --> types
@@ -64,7 +60,7 @@ flowchart TD
 | `backend/mod.rs`, `backend/bash.rs` | Общий вход для агентов, сборка handoff, отдельный запуск shell |
 | `backend/agy/`, `backend/codex/`, `backend/shared/rpc.rs` | Протоколы, настройка сессии, поток, разрешения, общая запись JSON и сбор stderr |
 | `orchestrator/` | Разбор делегации, роли, выполнение фаз и цикл ревью |
-| `store/`, `config.rs`, `config/`, `theme.rs` | История, модели, пути, сериализация настроек и темы |
+| `store/`, `config/`, `theme.rs` | История, модели, пути, сериализация настроек и темы |
 | `types.rs`, `quota.rs`, `sanitize/` | Общие типы, квоты и очистка собранного текста |
 
 ## Сообщение и ответ

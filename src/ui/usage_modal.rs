@@ -1,12 +1,34 @@
-use crate::quota::{format_reset_delta, format_tokens};
 use crate::theme::Theme;
 use crate::types::{truncate_chars, QuotaInfo};
 use crate::ui::chat_list::centered_rect;
+use crate::ui::status::format_tokens;
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use ratatui::Frame;
+
+/// Format remaining reset duration concisely (e.g. `2h14m` or `3d`).
+fn format_reset_delta(reset_epoch: Option<i64>) -> String {
+    let Some(epoch) = reset_epoch else {
+        return String::new();
+    };
+    let now = chrono::Utc::now().timestamp();
+    let diff = epoch - now;
+    if diff <= 0 {
+        return "now".to_string();
+    }
+    let mins = diff / 60;
+    let hours = mins / 60;
+    let days = hours / 24;
+    if days >= 1 {
+        format!("{}d{}h", days, hours % 24)
+    } else if hours >= 1 {
+        format!("{}h{}m", hours, mins % 60)
+    } else {
+        format!("{}m", mins.max(1))
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct UsageModalState {

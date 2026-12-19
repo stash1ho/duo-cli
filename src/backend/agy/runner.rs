@@ -5,7 +5,6 @@ use crate::backend::agy::setup::start_prompt;
 use crate::backend::agy::state::AgyAcpState;
 use crate::backend::shared::rpc::{collect_stderr, write_rpc};
 use crate::backend::RunOptions;
-use crate::store::is_agy_orchestrator_model;
 use crate::types::{truncate_chars, AgentKind, BackendEvent, QuestionRequest, SteerMessage};
 use serde_json::{json, Value};
 use std::process::Stdio;
@@ -26,12 +25,6 @@ pub(in crate::backend) async fn run_agy_turn(
             "Остановлено пользователем (Esc)".to_string(),
         ));
         return;
-    }
-
-    if is_agy_orchestrator_model(&opts.model) {
-        if let (Some(p), Some(e)) = (&opts.agy_orch_planner, &opts.agy_orch_executor) {
-            crate::config::sync_agy_orchestrator_settings(p, e);
-        }
     }
 
     let mut cmd = Command::new(&opts.bin_path);

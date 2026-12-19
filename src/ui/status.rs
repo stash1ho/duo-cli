@@ -1,5 +1,4 @@
 use crate::config::LinkClickMode;
-use crate::quota::format_tokens;
 use crate::store::{is_agy_orchestrator_model, split_agy_model_effort};
 use crate::theme::StatusBarLayout;
 use crate::types::{truncate_chars, ChatMode, SafetyMode};
@@ -11,6 +10,16 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
+
+pub(in crate::ui) fn format_tokens(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1_000.0)
+    } else {
+        format!("{n}")
+    }
+}
 
 fn format_short_workspace(path: &str, max_chars: usize) -> String {
     let short = if let Some(home) = dirs::home_dir() {

@@ -73,7 +73,7 @@ impl App {
                 self.agent.queued_prompts.clear();
                 self.input.pending_images.clear();
                 self.selection.mouse = None;
-                self.md_cache.clear();
+                self.viewport.clear_cache();
                 self.close_search();
                 self.scroll_to_bottom();
                 self.sync_history_from_thread();
@@ -136,7 +136,7 @@ impl App {
                 self.selection.mouse = None;
                 self.close_search();
                 self.scroll_to_bottom();
-                self.md_cache.clear();
+                self.viewport.clear_cache();
                 self.sync_history_from_thread();
                 self.spawn_save_thread();
             }

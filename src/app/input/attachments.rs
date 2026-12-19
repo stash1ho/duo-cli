@@ -2,7 +2,7 @@ use crate::app::state::App;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::store::percent_decode;
+use crate::types::percent_decode;
 
 impl App {
     pub(in crate::app) fn attach_image_path(&mut self, raw_path: &str) {

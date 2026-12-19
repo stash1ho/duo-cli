@@ -139,9 +139,7 @@ pub(super) struct InputState {
 }
 
 #[derive(Default)]
-pub(super) struct AgentRuntimeState {
-    pub(super) busy_label: Option<String>,
-    pub(super) streaming_msg_idx: Option<usize>,
+pub(super) struct TurnMetrics {
     pub(super) turn_started_at: Option<Instant>,
     pub(super) prompt_sent_at: Option<Instant>,
     pub(super) last_delta_at: Option<Instant>,
@@ -153,11 +151,158 @@ pub(super) struct AgentRuntimeState {
     pub(super) live_tps: Option<f32>,
     pub(super) turn_agy_in: u64,
     pub(super) turn_agy_out: u64,
+}
+
+#[derive(Default)]
+pub(super) struct AgentRuntimeState {
+    pub(super) busy_label: Option<String>,
+    pub(super) streaming_msg_idx: Option<usize>,
+    pub(super) metrics: TurnMetrics,
     pub(super) cancel_tx: Option<watch::Sender<bool>>,
     pub(super) steer_tx: Option<mpsc::UnboundedSender<SteerMessage>>,
     pub(super) active_agent: Option<AgentKind>,
     pub(super) active_turn_id: u64,
     pub(super) queued_prompts: VecDeque<QueuedPrompt>,
+}
+
+impl AgentRuntimeState {
+    pub(super) fn is_busy(&self) -> bool {
+        self.busy_label.is_some()
+    }
+
+    pub(super) fn next_turn_id(&mut self) -> u64 {
+        self.active_turn_id = self.active_turn_id.wrapping_add(1);
+        self.active_turn_id
+    }
+
+    pub(super) fn is_current_turn(&self, turn_id: u64) -> bool {
+        turn_id == self.active_turn_id
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ViewportState {
+    pub(super) rendered_links: Vec<ScreenLink>,
+    pub(super) copy_blocks: Vec<ScreenCopyBlock>,
+    pub(super) hovered_copy_btn: bool,
+    pub(super) feed_rect: Rect,
+    pub(super) feed_rows: Vec<SelectableRow>,
+    pub(super) input_rect: Rect,
+    pub(super) input_rows: Vec<SelectableRow>,
+    pub(super) input_row_map: Vec<InputRowMap>,
+    pub(super) mouse_pos: Option<(u16, u16)>,
+    pub(super) hovered_link: Option<String>,
+    pub(super) pointer_cursor_active: bool,
+    pub(super) last_osc8_runs: Vec<Osc8Run>,
+    pub(super) last_osc8_area: Rect,
+    pub(super) last_dot_hover: bool,
+    pub(super) md_cache: MarkdownRenderCache,
+}
+
+impl ViewportState {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn apply_feed_geometry(
+        &mut self,
+        links: Vec<ScreenLink>,
+        copy_blocks: Vec<ScreenCopyBlock>,
+        feed_rect: Rect,
+        feed_rows: Vec<SelectableRow>,
+        input_rect: Rect,
+        input_rows: Vec<SelectableRow>,
+        input_row_map: Vec<InputRowMap>,
+    ) {
+        self.rendered_links = links;
+        self.copy_blocks = copy_blocks;
+        self.feed_rect = feed_rect;
+        self.feed_rows = feed_rows;
+        self.input_rect = input_rect;
+        self.input_rows = input_rows;
+        self.input_row_map = input_row_map;
+    }
+
+    pub(super) fn update_hover(&mut self, blocked: bool, bottom_bar: Option<Rect>) {
+        if blocked {
+            self.hovered_link = None;
+            self.hovered_copy_btn = false;
+            return;
+        }
+        let Some((mx, my)) = self.mouse_pos else {
+            self.hovered_link = None;
+            self.hovered_copy_btn = false;
+            return;
+        };
+        if let Some(bar) = bottom_bar {
+            if my == bar.y && mx >= bar.x && mx < bar.x + bar.width {
+                self.hovered_link = None;
+                self.hovered_copy_btn = false;
+                return;
+            }
+        }
+        self.hovered_link = self
+            .rendered_links
+            .iter()
+            .find(|l| my == l.y && mx >= l.x_start && mx < l.x_end)
+            .map(|l| l.url.clone());
+        self.hovered_copy_btn = self.copy_blocks.iter().any(|b| {
+            b.btn_x_start < b.btn_x_end && my == b.btn_y && mx >= b.btn_x_start && mx < b.btn_x_end
+        });
+    }
+
+    pub(super) fn want_pointer(&self) -> bool {
+        self.hovered_link.is_some() || self.hovered_copy_btn
+    }
+
+    pub(super) fn contains_feed(&self, col: u16, row: u16) -> bool {
+        rect_contains(self.feed_rect, col, row)
+    }
+
+    pub(super) fn contains_input(&self, col: u16, row: u16) -> bool {
+        rect_contains(self.input_rect, col, row)
+    }
+
+    pub(super) fn clear_cache(&mut self) {
+        self.md_cache.clear();
+    }
+}
+
+fn rect_contains(r: Rect, col: u16, row: u16) -> bool {
+    r.width > 0
+        && r.height > 0
+        && col >= r.x
+        && col < r.x.saturating_add(r.width)
+        && row >= r.y
+        && row < r.y.saturating_add(r.height)
+}
+
+#[derive(Default)]
+pub(super) struct NoticeState {
+    pub(super) text: Option<String>,
+    pub(super) at: Option<Instant>,
+}
+
+impl NoticeState {
+    pub(super) fn set(&mut self, msg: impl Into<String>) {
+        self.text = Some(msg.into());
+        self.at = Some(Instant::now());
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.text = None;
+        self.at = None;
+    }
+
+    pub(super) fn as_deref(&self) -> Option<&str> {
+        self.text.as_deref()
+    }
+
+    pub(super) fn expire_if_elapsed(&mut self, ttl: std::time::Duration) -> bool {
+        if self.at.is_some_and(|t| t.elapsed() >= ttl) {
+            self.clear();
+            true
+        } else {
+            false
+        }
+    }
 }
 
 pub(super) struct ModalState {
@@ -171,6 +316,48 @@ pub(super) struct ModalState {
     pub(super) settings_modal: SettingsModalState,
     pub(super) diff_modal: DiffModalState,
     pub(super) keys_modal: KeysModalState,
+}
+
+impl ModalState {
+    pub(super) fn any_modal_open(&self) -> bool {
+        self.chat_list.open
+            || self.model_picker.open
+            || self.usage_modal.open
+            || self.theme_picker.open
+            || self.settings_modal.open
+            || self.diff_modal.open
+            || self.keys_modal.open
+    }
+
+    pub(super) fn any_prompt_overlay_open(&self) -> bool {
+        self.active_plan_confirm.is_some()
+            || self.active_permission.is_some()
+            || self.active_question.is_some()
+    }
+
+    pub(super) fn any_interactive_open(&self) -> bool {
+        self.any_modal_open() || self.any_prompt_overlay_open()
+    }
+
+    pub(super) fn clear_overlays(&mut self) {
+        self.active_plan_confirm = None;
+        self.active_permission = None;
+        self.active_question = None;
+    }
+
+    pub(super) fn cancel_overlays(&mut self) {
+        if let Some(pv) = self.active_plan_confirm.take() {
+            let _ = pv.responder.send(PlanDecision::Cancel);
+        }
+        if let Some(perm) = self.active_permission.take() {
+            let _ = perm.req.responder.send(None);
+        }
+        if let Some(q) = self.active_question.take() {
+            if let Some(resp) = q.req.responder {
+                let _ = resp.send(None);
+            }
+        }
+    }
 }
 
 pub(crate) struct StartupOptions {
@@ -200,14 +387,7 @@ pub(crate) struct App {
     pub(super) show_tool_details: bool,
     pub(super) tasks: Vec<TaskStep>,
     pub(super) tasks_expanded: bool,
-    pub(super) rendered_links: Vec<ScreenLink>,
-    pub(super) copy_blocks: Vec<ScreenCopyBlock>,
-    pub(super) hovered_copy_btn: bool,
-    pub(super) feed_rect: Rect,
-    pub(super) feed_rows: Vec<SelectableRow>,
-    pub(super) input_rect: Rect,
-    pub(super) input_rows: Vec<SelectableRow>,
-    pub(super) input_row_map: Vec<InputRowMap>,
+    pub(super) viewport: ViewportState,
     pub(super) selection: SelectionState,
 
     pub(super) base_config: AppConfig,
@@ -215,18 +395,10 @@ pub(crate) struct App {
 
     pub(super) search: SearchState,
     pub(super) skills: Vec<(String, String)>,
-    pub(super) mouse_pos: Option<(u16, u16)>,
-    pub(super) hovered_link: Option<String>,
-    pub(super) pointer_cursor_active: bool,
-    pub(super) last_osc8_runs: Vec<Osc8Run>,
-    pub(super) last_osc8_area: Rect,
-    pub(super) notice: Option<String>,
-    pub(super) notice_at: Option<Instant>,
-    pub(super) md_cache: MarkdownRenderCache,
+    pub(super) notice: NoticeState,
     pub(super) explicit_mode: Option<ChatMode>,
     pub(super) user_interacted_before_continue: bool,
     pub(super) needs_redraw: bool,
-    pub(super) last_dot_hover: bool,
     pub(super) should_quit: bool,
 
     pub(super) tx: mpsc::UnboundedSender<AppEvent>,
@@ -322,31 +494,16 @@ impl App {
             show_tool_details,
             tasks: Vec::new(),
             tasks_expanded,
-            rendered_links: Vec::new(),
-            copy_blocks: Vec::new(),
-            hovered_copy_btn: false,
-            feed_rect: Rect::default(),
-            feed_rows: Vec::new(),
-            input_rect: Rect::default(),
-            input_rows: Vec::new(),
-            input_row_map: Vec::new(),
+            viewport: ViewportState::default(),
             selection: SelectionState::default(),
             base_config,
             active_project_config,
             search: SearchState::default(),
             skills,
-            mouse_pos: None,
-            hovered_link: None,
-            pointer_cursor_active: false,
-            last_osc8_runs: Vec::new(),
-            last_osc8_area: Rect::default(),
-            notice: None,
-            notice_at: None,
-            md_cache: MarkdownRenderCache::default(),
+            notice: NoticeState::default(),
             explicit_mode: initial_mode,
             user_interacted_before_continue: false,
             needs_redraw: true,
-            last_dot_hover: false,
             should_quit: false,
             tx,
             save_tx,
@@ -383,12 +540,10 @@ impl App {
     }
 
     pub(super) fn set_notice(&mut self, msg: impl Into<String>) {
-        self.notice = Some(msg.into());
-        self.notice_at = Some(Instant::now());
+        self.notice.set(msg);
     }
 
     pub(super) fn clear_notice(&mut self) {
-        self.notice = None;
-        self.notice_at = None;
+        self.notice.clear();
     }
 }

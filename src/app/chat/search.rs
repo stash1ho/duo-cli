@@ -1,38 +1,94 @@
-use crate::app::state::App;
+use crate::app::state::{App, SearchState};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-impl App {
-    pub(in crate::app) fn open_search(&mut self, initial_query: Option<&str>) {
-        self.search.active = true;
+impl SearchState {
+    pub(in crate::app) fn open(&mut self, initial_query: Option<&str>) {
+        self.active = true;
         if let Some(q) = initial_query {
             let trimmed = q.trim();
             if !trimmed.is_empty() {
-                self.search.query = trimmed.to_string();
-                self.search.typing = false;
-                self.search.current = 0;
-                self.search.pending_jump = true;
+                self.query = trimmed.to_string();
+                self.typing = false;
+                self.current = 0;
+                self.pending_jump = true;
                 return;
             }
         }
-        self.search.typing = true;
-        self.search.pending_jump = !self.search.query.is_empty();
+        self.typing = true;
+        self.pending_jump = !self.query.is_empty();
+    }
+
+    pub(in crate::app) fn close(&mut self) {
+        self.active = false;
+        self.typing = false;
+        self.query.clear();
+        self.matches.clear();
+        self.current = 0;
+        self.pending_jump = false;
+    }
+
+    pub(in crate::app) fn clear_query(&mut self) {
+        self.query.clear();
+        self.matches.clear();
+        self.current = 0;
+    }
+
+    pub(in crate::app) fn sync_matches(&mut self, matches: Vec<usize>) {
+        self.matches = matches;
+        if self.matches.is_empty() {
+            self.current = 0;
+        } else if self.current >= self.matches.len() {
+            self.current = self.matches.len() - 1;
+        }
+    }
+
+    pub(in crate::app) fn active_line(&self) -> Option<usize> {
+        self.matches.get(self.current).copied()
+    }
+
+    pub(in crate::app) fn advance_next(&mut self) -> bool {
+        if self.matches.is_empty() {
+            return false;
+        }
+        self.current = (self.current + 1) % self.matches.len();
+        true
+    }
+
+    pub(in crate::app) fn advance_prev(&mut self) -> bool {
+        if self.matches.is_empty() {
+            return false;
+        }
+        self.current = if self.current == 0 {
+            self.matches.len() - 1
+        } else {
+            self.current - 1
+        };
+        true
+    }
+
+    pub(in crate::app) fn jump_target(&self, feed_height: u16, max_scroll: usize) -> Option<usize> {
+        let match_line = self.active_line()?;
+        let half = (feed_height as usize) / 2;
+        Some(match_line.saturating_sub(half).min(max_scroll))
+    }
+}
+
+impl App {
+    pub(in crate::app) fn open_search(&mut self, initial_query: Option<&str>) {
+        self.search.open(initial_query);
     }
 
     pub(in crate::app) fn close_search(&mut self) {
-        self.search.active = false;
-        self.search.typing = false;
-        self.search.query.clear();
-        self.search.matches.clear();
-        self.search.current = 0;
-        self.search.pending_jump = false;
+        self.search.close();
     }
 
     pub(in crate::app) fn jump_to_current_search_match(&mut self) {
-        let Some(&match_line) = self.search.matches.get(self.search.current) else {
+        let Some(target) = self
+            .search
+            .jump_target(self.viewport.feed_rect.height, self.scroll.max)
+        else {
             return;
         };
-        let half = (self.feed_rect.height as usize) / 2;
-        let target = match_line.saturating_sub(half).min(self.scroll.max);
         self.scroll.anim_target = None;
         self.scroll.anim_pos = None;
         self.scroll.anchor_top = if target >= self.scroll.max {
@@ -43,28 +99,22 @@ impl App {
     }
 
     pub(in crate::app) fn search_next(&mut self) {
-        if self.search.matches.is_empty() {
+        if !self.search.advance_next() {
             if !self.search.query.is_empty() {
                 self.set_notice("Совпадений не найдено");
             }
             return;
         }
-        self.search.current = (self.search.current + 1) % self.search.matches.len();
         self.jump_to_current_search_match();
     }
 
     pub(in crate::app) fn search_prev(&mut self) {
-        if self.search.matches.is_empty() {
+        if !self.search.advance_prev() {
             if !self.search.query.is_empty() {
                 self.set_notice("Совпадений не найдено");
             }
             return;
         }
-        self.search.current = if self.search.current == 0 {
-            self.search.matches.len() - 1
-        } else {
-            self.search.current - 1
-        };
         self.jump_to_current_search_match();
     }
 
@@ -86,9 +136,7 @@ impl App {
                         return;
                     }
                     'w' | 'ц' => {
-                        self.search.query.clear();
-                        self.search.matches.clear();
-                        self.search.current = 0;
+                        self.search.clear_query();
                         return;
                     }
                     _ => {}

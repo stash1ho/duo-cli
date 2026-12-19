@@ -1,0 +1,282 @@
+use crate::app::state::{
+    ActivePermissionOverlay, ActivePlanConfirmOverlay, ActiveQuestionOverlay, InputState,
+    ModalState, NoticeState, ScrollState, SearchState, TurnMetrics, ViewportState,
+};
+use crate::complete::CompletionState;
+use crate::orchestrator::PlanDecision;
+use crate::types::{AgentKind, PermissionRequest, QuestionRequest};
+use crate::ui::chat_list::ChatListState;
+use crate::ui::diff_modal::DiffModalState;
+use crate::ui::keys_modal::KeysModalState;
+use crate::ui::model_picker::ModelPickerState;
+use crate::ui::settings_modal::SettingsModalState;
+use crate::ui::theme_picker::ThemePickerState;
+use crate::ui::usage_modal::UsageModalState;
+use crate::ui::{ScreenCopyBlock, ScreenLink};
+use ratatui::layout::Rect;
+use std::time::{Duration, Instant};
+use tokio::sync::oneshot;
+
+fn empty_input() -> InputState {
+    InputState {
+        lines: vec![String::new()],
+        cursor_row: 0,
+        cursor_col: 0,
+        prompt_history: Vec::new(),
+        bash_history: Vec::new(),
+        global_prompt_history: Vec::new(),
+        global_bash_history: Vec::new(),
+        history_idx: None,
+        history_draft: None,
+        completion: CompletionState::default(),
+        completion_req_id: 0,
+        pending_images: Vec::new(),
+        bash_mode: false,
+    }
+}
+
+fn empty_modals() -> ModalState {
+    ModalState {
+        active_plan_confirm: None,
+        active_permission: None,
+        active_question: None,
+        chat_list: ChatListState::default(),
+        model_picker: ModelPickerState::default(),
+        usage_modal: UsageModalState::default(),
+        theme_picker: ThemePickerState::default(),
+        settings_modal: SettingsModalState::default(),
+        diff_modal: DiffModalState::default(),
+        keys_modal: KeysModalState::default(),
+    }
+}
+
+#[test]
+fn scroll_state_smooth_easing_and_render_clamp() {
+    let mut s = ScrollState {
+        max: 60,
+        ..ScrollState::default()
+    };
+    s.scroll_up(25, true);
+    assert!(s.is_scrolled_up());
+    assert_eq!(s.anim_target, Some(35));
+
+    for _ in 0..50 {
+        s.step_smooth();
+        if s.anim_target.is_none() {
+            break;
+        }
+    }
+    assert_eq!(s.anchor_top, Some(35));
+    assert_eq!(s.anim_target, None);
+
+    // Shrinking max below anchor reattaches cleanly to bottom (`None`).
+    s.sync_after_render(20, Some(Rect::new(0, 10, 10, 1)));
+    assert_eq!(s.max, 20);
+    assert_eq!(s.anchor_top, None);
+    assert!(s.bottom_bar.is_some());
+    assert!(!s.is_scrolled_up());
+}
+
+#[test]
+fn search_state_open_sync_and_cycle_without_app() {
+    let mut sr = SearchState::default();
+    sr.open(Some("  запрос  "));
+    assert!(sr.active);
+    assert!(!sr.typing);
+    assert_eq!(sr.query, "запрос");
+    assert!(sr.pending_jump);
+
+    sr.sync_matches(vec![10, 40, 80]);
+    assert_eq!(sr.active_line(), Some(10));
+    assert!(sr.advance_prev());
+    assert_eq!(sr.active_line(), Some(80));
+    assert!(sr.advance_next());
+    assert_eq!(sr.active_line(), Some(10));
+    assert_eq!(sr.jump_target(20, 100), Some(0));
+
+    // Syncing fewer matches clamps current index safely.
+    sr.current = 2;
+    sr.sync_matches(vec![5]);
+    assert_eq!(sr.current, 0);
+    assert_eq!(sr.active_line(), Some(5));
+
+    sr.close();
+    assert!(!sr.active);
+    assert!(sr.query.is_empty());
+    assert!(sr.matches.is_empty());
+}
+
+#[test]
+fn input_state_utf8_editing_cursor_and_history_isolated() {
+    let mut inp = empty_input();
+    assert!(inp.is_empty());
+
+    inp.insert_str("привет мир\nвторая строка");
+    assert!(!inp.is_empty());
+    assert_eq!(inp.cursor_row, 1);
+    inp.move_word_left();
+    assert_eq!(inp.cursor_col, 7);
+    inp.delete_word_forward();
+    assert_eq!(inp.lines[1], "вторая ");
+    inp.move_up();
+    assert_eq!(inp.cursor_row, 0);
+    inp.backspace();
+    assert_eq!(inp.lines[0], "приветмир");
+
+    InputState::push_history_entry(&mut inp.prompt_history, "старый запрос");
+    InputState::push_history_entry(&mut inp.prompt_history, "новый запрос");
+    inp.history_up();
+    assert_eq!(inp.lines, vec!["новый запрос"]);
+    inp.history_up();
+    assert_eq!(inp.lines, vec!["старый запрос"]);
+    inp.history_down();
+    assert_eq!(inp.lines, vec!["новый запрос"]);
+    inp.history_down();
+    assert_eq!(inp.lines, vec!["приветмир", "вторая "]);
+    assert_eq!(inp.take_text(), "приветмир\nвторая ");
+    assert!(inp.is_empty());
+}
+
+#[test]
+fn modal_state_flags_and_cancel_overlays() {
+    let mut m = empty_modals();
+    assert!(!m.any_modal_open());
+    assert!(!m.any_prompt_overlay_open());
+    assert!(!m.any_interactive_open());
+
+    m.settings_modal.open = true;
+    assert!(m.any_modal_open());
+    assert!(m.any_interactive_open());
+    m.settings_modal.open = false;
+
+    let (plan_tx, mut plan_rx) = oneshot::channel();
+    let (perm_tx, mut perm_rx) = oneshot::channel();
+    let (q_tx, mut q_rx) = oneshot::channel();
+    m.active_plan_confirm = Some(ActivePlanConfirmOverlay {
+        responder: plan_tx,
+        selected: 0,
+        typing_revision: false,
+        revision_buf: String::new(),
+    });
+    m.active_permission = Some(ActivePermissionOverlay {
+        req: PermissionRequest {
+            agent: AgentKind::Gpt,
+            title: "cmd".into(),
+            detail: "ls".into(),
+            options: Vec::new(),
+            responder: perm_tx,
+        },
+        selected: 0,
+    });
+    m.active_question = Some(ActiveQuestionOverlay {
+        req: QuestionRequest {
+            agent: AgentKind::Gpt,
+            questions: Vec::new(),
+            responder: Some(q_tx),
+        },
+        current_q: 0,
+        selected_opt: 0,
+        multi_selected: Vec::new(),
+        collected: Vec::new(),
+        typing_custom: false,
+        custom_buf: String::new(),
+    });
+    assert!(m.any_prompt_overlay_open());
+
+    m.cancel_overlays();
+    assert!(!m.any_prompt_overlay_open());
+    assert!(matches!(plan_rx.try_recv(), Ok(PlanDecision::Cancel)));
+    assert_eq!(perm_rx.try_recv(), Ok(None));
+    assert!(matches!(q_rx.try_recv(), Ok(None)));
+}
+
+#[test]
+fn viewport_state_hover_pointer_and_hit_rects() {
+    let mut vp = ViewportState::default();
+    vp.apply_feed_geometry(
+        vec![ScreenLink {
+            y: 3,
+            x_start: 2,
+            x_end: 10,
+            url: "https://example.org".into(),
+            link_id: 1,
+        }],
+        vec![ScreenCopyBlock {
+            y_start: 5,
+            y_end: 8,
+            btn_y: 5,
+            btn_x_start: 10,
+            btn_x_end: 22,
+            text: "code".into(),
+            label: "код",
+        }],
+        Rect::new(1, 0, 40, 15),
+        Vec::new(),
+        Rect::new(1, 16, 40, 3),
+        Vec::new(),
+        Vec::new(),
+    );
+
+    assert!(vp.contains_feed(5, 5));
+    assert!(!vp.contains_feed(0, 5));
+    assert!(vp.contains_input(5, 17));
+    assert!(!vp.contains_input(5, 19));
+
+    vp.mouse_pos = Some((4, 3));
+    vp.update_hover(false, None);
+    assert_eq!(vp.hovered_link.as_deref(), Some("https://example.org"));
+    assert!(vp.want_pointer());
+
+    // Bottom bar occludes hover.
+    vp.update_hover(false, Some(Rect::new(0, 3, 20, 1)));
+    assert!(vp.hovered_link.is_none());
+    assert!(!vp.want_pointer());
+
+    // Copy button hover sets pointer.
+    vp.mouse_pos = Some((12, 5));
+    vp.update_hover(false, None);
+    assert!(vp.hovered_copy_btn);
+    assert!(vp.want_pointer());
+
+    // Blocked (modal open) clears hover.
+    vp.update_hover(true, None);
+    assert!(!vp.hovered_copy_btn);
+    assert!(!vp.want_pointer());
+}
+
+#[test]
+fn turn_metrics_delta_and_usage_accounting() {
+    let mut m = TurnMetrics::default();
+    m.reset();
+    assert!(m.turn_started_at.is_some());
+    m.mark_prompt_sent();
+    assert!(m.prompt_sent_at.is_some());
+
+    m.record_delta("hello ");
+    m.record_delta("world");
+    assert_eq!(m.delta_chunks, 2);
+    assert_eq!(m.stream_chars, 11);
+
+    assert_eq!(m.record_agy_usage(100, 40, true), (100, 40));
+    assert_eq!(m.record_agy_usage(150, 70, true), (50, 30));
+    assert_eq!(m.record_agy_usage(120, 50, true), (0, 0));
+    assert_eq!(m.record_agy_usage(20, 10, false), (20, 10));
+
+    m.clear();
+    assert!(m.turn_started_at.is_none());
+    assert_eq!(m.delta_chunks, 0);
+    assert_eq!(m.turn_agy_in, 0);
+}
+
+#[test]
+fn notice_state_set_expire_and_clear() {
+    let mut n = NoticeState::default();
+    assert!(n.as_deref().is_none());
+    n.set("сохранено");
+    assert_eq!(n.as_deref(), Some("сохранено"));
+    assert!(!n.expire_if_elapsed(Duration::from_secs(60)));
+
+    n.at = Some(Instant::now() - Duration::from_secs(5));
+    assert!(n.expire_if_elapsed(Duration::from_secs(4)));
+    assert!(n.as_deref().is_none());
+}

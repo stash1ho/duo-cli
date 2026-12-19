@@ -23,7 +23,6 @@ fn test_build_agy_acp_args_safety_and_add_dir() {
         prompt: "Привет".into(),
         images: vec!["/home/user/pics/shot.png".into()],
         agy_orch_planner: None,
-        agy_orch_executor: None,
     };
     let safe_args = build_agy_acp_args(&base);
     assert_eq!(&safe_args[..2], &["acp", "--stdio"]);

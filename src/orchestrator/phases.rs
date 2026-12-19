@@ -12,16 +12,13 @@ pub(super) fn model_and_effort(cfg: &AppConfig, agent: AgentKind) -> (&str, &str
     }
 }
 
-fn orch_roles_for(
-    cfg: &AppConfig,
-    agent: AgentKind,
-    model: &str,
-) -> (Option<String>, Option<String>) {
+fn orch_planner_for(cfg: &AppConfig, agent: AgentKind, model: &str) -> Option<String> {
     if agent == AgentKind::Gemini && is_agy_orchestrator_model(model) {
         let (p, e) = cfg.agy_orchestrator_role_ids();
-        (Some(p), Some(e))
+        crate::config::sync_agy_orchestrator_settings(&p, &e);
+        Some(p)
     } else {
-        (None, None)
+        None
     }
 }
 
@@ -52,7 +49,7 @@ where
         images: Vec<String>,
     ) -> Result<String, String> {
         let (bin_path, model, effort) = model_and_effort(&self.req.config, agent);
-        let (agy_orch_planner, agy_orch_executor) = orch_roles_for(&self.req.config, agent, model);
+        let agy_orch_planner = orch_planner_for(&self.req.config, agent, model);
         let session = match agent {
             AgentKind::Gemini => &mut self.agy_sid,
             AgentKind::Gpt => &mut self.codex_sid,
@@ -67,7 +64,6 @@ where
             prompt,
             images,
             agy_orch_planner,
-            agy_orch_executor,
         };
         let tx = self.tx;
         let (btx, mut brx) = mpsc::unbounded_channel::<BackendEvent>();

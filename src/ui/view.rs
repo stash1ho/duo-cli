@@ -1,5 +1,6 @@
 use crate::complete::CompletionState;
 use crate::config::AppConfig;
+pub(crate) use crate::platform::{Osc8Cell, Osc8Run};
 use crate::theme::Theme;
 use crate::types::{
     AgentKind, ChatMode, DuoThread, OrchDirection, PermissionOption, QuestionItem, QuotaInfo,
@@ -14,7 +15,6 @@ use crate::ui::settings_modal::SettingsModalState;
 use crate::ui::theme_picker::ThemePickerState;
 use crate::ui::usage_modal::UsageModalState;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
 
 #[derive(Debug, Clone)]
 pub struct ScreenLink {
@@ -23,21 +23,6 @@ pub struct ScreenLink {
     pub x_end: u16,
     pub url: String,
     pub link_id: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Osc8Cell {
-    pub symbol: String,
-    pub style: Style,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Osc8Run {
-    pub y: u16,
-    pub x_start: u16,
-    pub url: String,
-    pub link_id: usize,
-    pub cells: Vec<Osc8Cell>,
 }
 
 #[derive(Debug, Clone)]
@@ -150,4 +135,22 @@ pub struct UiView<'a> {
     pub input_mouse_selection: Option<((u16, u16), (u16, u16))>,
     pub input_key_selection: Option<((usize, usize), (usize, usize))>,
     pub notice: Option<&'a str>,
+}
+
+impl UiView<'_> {
+    pub fn any_modal_open(&self) -> bool {
+        self.chat_list.open
+            || self.model_picker.open
+            || self.usage_modal.open
+            || self.theme_picker.open
+            || self.settings_modal.open
+            || self.diff_modal.open
+            || self.keys_modal.open
+    }
+
+    pub fn any_overlay_open(&self) -> bool {
+        self.active_permission.is_some()
+            || self.active_question.is_some()
+            || self.active_plan_confirm.is_some()
+    }
 }

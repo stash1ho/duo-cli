@@ -5,7 +5,7 @@ use chrono::Utc;
 
 impl App {
     pub(super) fn bash_event(&mut self, turn_id: u64, bev: BashEvent) {
-        if turn_id != self.agent.active_turn_id {
+        if !self.agent.is_current_turn(turn_id) {
             return;
         }
         match bev {
@@ -33,10 +33,7 @@ impl App {
                             *ec = exit_code;
                         }
                         msg.content = msg.content.trim_end().to_string();
-                        msg.response_secs = self
-                            .agent
-                            .turn_started_at
-                            .map(|t| t.elapsed().as_secs_f32());
+                        msg.response_secs = self.agent.metrics.elapsed_secs_f32();
                     }
                 }
                 self.agent.busy_label = None;
@@ -61,10 +58,7 @@ impl App {
                         {
                             *ec = Some(if err.contains("Esc") { 130 } else { 1 });
                         }
-                        msg.response_secs = self
-                            .agent
-                            .turn_started_at
-                            .map(|t| t.elapsed().as_secs_f32());
+                        msg.response_secs = self.agent.metrics.elapsed_secs_f32();
                     }
                 }
                 self.agent.busy_label = None;

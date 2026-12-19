@@ -46,15 +46,7 @@ impl App {
                         images: attached_images.clone(),
                     };
                     if stx.send(steer).is_ok() {
-                        // Dismiss any blocking permission/question prompt so backend steering proceeds.
-                        if let Some(perm) = self.modals.active_permission.take() {
-                            let _ = perm.req.responder.send(None);
-                        }
-                        if let Some(q) = self.modals.active_question.take() {
-                            if let Some(resp) = q.req.responder {
-                                let _ = resp.send(None);
-                            }
-                        }
+                        self.modals.cancel_overlays();
 
                         // Finalize partial assistant output or drop empty trailing placeholder.
                         if let Some(idx) = self.agent.streaming_msg_idx {
@@ -67,13 +59,10 @@ impl App {
                                 self.thread.messages.pop();
                             } else if let Some(msg) = self.thread.messages.get_mut(idx) {
                                 if msg.response_secs.is_none() {
-                                    msg.response_secs = self
-                                        .agent
-                                        .turn_started_at
-                                        .map(|t| t.elapsed().as_secs_f32());
+                                    msg.response_secs = self.agent.metrics.elapsed_secs_f32();
                                 }
                                 if msg.tokens_per_sec.is_none() {
-                                    msg.tokens_per_sec = self.agent.live_tps;
+                                    msg.tokens_per_sec = self.agent.metrics.live_tps;
                                 }
                             }
                         }
@@ -143,11 +132,7 @@ impl App {
     }
 
     pub(in crate::app) fn maybe_dispatch_queued_prompt(&mut self) {
-        if self.agent.busy_label.is_some()
-            || self.modals.active_permission.is_some()
-            || self.modals.active_question.is_some()
-            || self.modals.active_plan_confirm.is_some()
-        {
+        if self.agent.is_busy() || self.modals.any_prompt_overlay_open() {
             return;
         }
         let Some(next) = self.agent.queued_prompts.pop_front() else {

@@ -21,7 +21,6 @@ pub struct RunOptions {
     pub prompt: String,
     pub images: Vec<String>,
     pub agy_orch_planner: Option<String>,
-    pub agy_orch_executor: Option<String>,
 }
 
 /// Build a prompt with `<handoff_context>` when switching agents inside the same `DuoThread`.

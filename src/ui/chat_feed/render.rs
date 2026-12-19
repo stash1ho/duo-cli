@@ -54,17 +54,8 @@ pub(in crate::ui) fn render_chat_feed(
     search::highlight(f, view, inner, top_offset, &feed_rows);
     let scroll_bottom_bar = scrolling::bottom_bar(f, inner, lines_below, t);
     // Hover tooltip strictly over the assistant dot `•`
-    let modal_open = view.chat_list.open
-        || view.model_picker.open
-        || view.usage_modal.open
-        || view.theme_picker.open
-        || view.settings_modal.open
-        || view.diff_modal.open
-        || view.keys_modal.open;
-    let no_modal = !modal_open
-        && view.active_permission.is_none()
-        && view.active_question.is_none()
-        && view.active_plan_confirm.is_none();
+    let modal_open = view.any_modal_open();
+    let no_modal = !modal_open && !view.any_overlay_open();
     let mut tooltip_rect: Option<Rect> = None;
     if no_modal {
         if let Some((mx, my)) = view.mouse_pos {

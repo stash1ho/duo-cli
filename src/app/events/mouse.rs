@@ -7,69 +7,33 @@ use crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
 
 impl App {
     pub(in crate::app) fn update_hovered_link(&mut self) {
-        let modal_open = self.modals.chat_list.open
-            || self.modals.model_picker.open
-            || self.modals.usage_modal.open
-            || self.modals.theme_picker.open
-            || self.modals.settings_modal.open
-            || self.modals.diff_modal.open
-            || self.modals.keys_modal.open
-            || self.modals.active_permission.is_some()
-            || self.modals.active_question.is_some()
-            || self.modals.active_plan_confirm.is_some();
-        if modal_open {
-            self.hovered_link = None;
-            self.hovered_copy_btn = false;
-            return;
-        }
-        let Some((mx, my)) = self.mouse_pos else {
-            self.hovered_link = None;
-            self.hovered_copy_btn = false;
-            return;
-        };
-        if let Some(bar) = self.scroll.bottom_bar {
-            if my == bar.y && mx >= bar.x && mx < bar.x + bar.width {
-                self.hovered_link = None;
-                self.hovered_copy_btn = false;
-                return;
-            }
-        }
-        self.hovered_link = self
-            .rendered_links
-            .iter()
-            .find(|l| my == l.y && mx >= l.x_start && mx < l.x_end)
-            .map(|l| l.url.clone());
-        self.hovered_copy_btn = self.copy_blocks.iter().any(|b| {
-            b.btn_x_start < b.btn_x_end && my == b.btn_y && mx >= b.btn_x_start && mx < b.btn_x_end
-        });
+        self.viewport
+            .update_hover(self.modals.any_interactive_open(), self.scroll.bottom_bar);
     }
 
     pub(super) fn handle_mouse(&mut self, m: crossterm::event::MouseEvent) {
-        self.mouse_pos = Some((m.column, m.row));
+        self.viewport.mouse_pos = Some((m.column, m.row));
         let modal_open = self.modals.chat_list.open
             || self.modals.model_picker.open
             || self.modals.theme_picker.open
             || self.modals.settings_modal.open
             || self.modals.diff_modal.open
             || self.modals.keys_modal.open;
-        let overlay_open = self.modals.usage_modal.open
-            || self.modals.active_permission.is_some()
-            || self.modals.active_question.is_some()
-            || self.modals.active_plan_confirm.is_some();
+        let overlay_open = self.modals.usage_modal.open || self.modals.any_prompt_overlay_open();
         match m.kind {
             MouseEventKind::Moved => {
-                let prev_hover = self.hovered_link.clone();
-                let prev_copy_hover = self.hovered_copy_btn;
+                let prev_hover = self.viewport.hovered_link.clone();
+                let prev_copy_hover = self.viewport.hovered_copy_btn;
                 self.update_hovered_link();
                 let dot_hover = m.column <= 3;
-                if self.hovered_link != prev_hover
-                    || self.hovered_copy_btn != prev_copy_hover
+                if self.viewport.hovered_link != prev_hover
+                    || self.viewport.hovered_copy_btn != prev_copy_hover
                     || dot_hover
-                    || self.last_dot_hover
+                    || self.viewport.last_dot_hover
                 {
                     self.needs_redraw = true;
                 }
-                self.last_dot_hover = dot_hover;
+                self.viewport.last_dot_hover = dot_hover;
             }
             MouseEventKind::ScrollUp => {
                 let step = self.config.scroll_lines_per_tick.clamp(1, 20);
@@ -153,6 +117,7 @@ impl App {
             }
         }
         if let Some(cb) = self
+            .viewport
             .copy_blocks
             .iter()
             .find(|b| {
@@ -172,6 +137,7 @@ impl App {
             || self.config.link_click_mode == LinkClickMode::PlainClick;
         if link_trigger {
             if let Some(link) = self
+                .viewport
                 .rendered_links
                 .iter()
                 .find(|l| m.row == l.y && m.column >= l.x_start && m.column < l.x_end)
@@ -185,6 +151,7 @@ impl App {
         }
         if m.modifiers.contains(KeyModifiers::CONTROL) {
             if let Some(cb) = self
+                .viewport
                 .copy_blocks
                 .iter()
                 .find(|b| m.row >= b.y_start && m.row <= b.y_end)
@@ -196,18 +163,8 @@ impl App {
                 return;
             }
         }
-        let in_feed = self.feed_rect.width > 0
-            && self.feed_rect.height > 0
-            && m.column >= self.feed_rect.x
-            && m.column < self.feed_rect.x.saturating_add(self.feed_rect.width)
-            && m.row >= self.feed_rect.y
-            && m.row < self.feed_rect.y.saturating_add(self.feed_rect.height);
-        let in_input = self.input_rect.width > 0
-            && self.input_rect.height > 0
-            && m.column >= self.input_rect.x
-            && m.column < self.input_rect.x.saturating_add(self.input_rect.width)
-            && m.row >= self.input_rect.y
-            && m.row < self.input_rect.y.saturating_add(self.input_rect.height);
+        let in_feed = self.viewport.contains_feed(m.column, m.row);
+        let in_input = self.viewport.contains_input(m.column, m.row);
         if in_feed {
             self.selection.input_anchor = None;
             self.selection.mouse = Some(TextSelection {

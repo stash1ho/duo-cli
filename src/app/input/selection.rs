@@ -80,16 +80,16 @@ impl App {
     }
 
     pub(in crate::app) fn set_cursor_from_input_click(&mut self, col_x: u16, row_y: u16) {
-        if self.input_rect.height == 0 || self.input_rect.width == 0 {
+        if self.viewport.input_rect.height == 0 || self.viewport.input_rect.width == 0 {
             return;
         }
-        let vis_idx = (row_y.saturating_sub(self.input_rect.y) as usize)
-            .min(self.input_row_map.len().saturating_sub(1));
-        let Some(rm) = self.input_row_map.get(vis_idx) else {
+        let vis_idx = (row_y.saturating_sub(self.viewport.input_rect.y) as usize)
+            .min(self.viewport.input_row_map.len().saturating_sub(1));
+        let Some(rm) = self.viewport.input_row_map.get(vis_idx) else {
             return;
         };
-        let target_col =
-            (col_x.saturating_sub(self.input_rect.x) as usize).saturating_sub(rm.prefix_cols);
+        let target_col = (col_x.saturating_sub(self.viewport.input_rect.x) as usize)
+            .saturating_sub(rm.prefix_cols);
         let Some(line) = self.input.lines.get(rm.raw_row) else {
             return;
         };
@@ -116,12 +116,18 @@ impl App {
 
     pub(in crate::app) fn extract_current_mouse_selection(&self, sel: TextSelection) -> String {
         match sel.target {
-            SelectionTarget::Feed => {
-                extract_selected_text(&self.feed_rows, self.feed_rect, sel.start, sel.end)
-            }
-            SelectionTarget::Input => {
-                extract_selected_text(&self.input_rows, self.input_rect, sel.start, sel.end)
-            }
+            SelectionTarget::Feed => extract_selected_text(
+                &self.viewport.feed_rows,
+                self.viewport.feed_rect,
+                sel.start,
+                sel.end,
+            ),
+            SelectionTarget::Input => extract_selected_text(
+                &self.viewport.input_rows,
+                self.viewport.input_rect,
+                sel.start,
+                sel.end,
+            ),
         }
     }
 }

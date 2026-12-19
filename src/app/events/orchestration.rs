@@ -7,7 +7,7 @@ use chrono::Utc;
 
 impl App {
     pub(super) fn orch_event(&mut self, turn_id: u64, oev: OrchEvent) {
-        if turn_id != self.agent.active_turn_id {
+        if !self.agent.is_current_turn(turn_id) {
             return;
         }
         match oev {
@@ -76,11 +76,7 @@ impl App {
                 self.needs_redraw = true;
             }
             OrchEvent::Finished => {
-                let turn_secs = self
-                    .agent
-                    .turn_started_at
-                    .map(|t| t.elapsed().as_secs())
-                    .unwrap_or(0);
+                let turn_secs = self.agent.metrics.elapsed_secs_u64().unwrap_or(0);
                 self.agent.busy_label = None;
                 self.agent.streaming_msg_idx = None;
                 self.agent.cancel_tx = None;

@@ -60,11 +60,7 @@ impl App {
                 }
                 _ = ticker.tick() => {
                     tick_count = tick_count.wrapping_add(1);
-                    if self
-                        .notice_at
-                        .is_some_and(|t| t.elapsed() >= Duration::from_secs(4))
-                    {
-                        self.clear_notice();
+                    if self.notice.expire_if_elapsed(Duration::from_secs(4)) {
                         self.needs_redraw = true;
                     }
                     // Refresh Codex & AGY quotas asynchronously from session logs every ~5 seconds.

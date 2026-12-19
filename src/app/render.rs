@@ -19,8 +19,8 @@ impl App {
         let mut feed_res = crate::ui::FeedRenderResult::default();
         let mut clear_cells: Vec<(u16, u16, String, Style)> = Vec::new();
         let mut osc8_dirty = false;
-        let busy_elapsed_secs = self.agent.turn_started_at.map(|t| t.elapsed().as_secs());
-        let hovered_link_owned = self.hovered_link.clone();
+        let busy_elapsed_secs = self.agent.metrics.elapsed_secs_u64();
+        let hovered_link_owned = self.viewport.hovered_link.clone();
         terminal.draw(|f| {
             let active_permission =
                 self.modals
@@ -102,7 +102,7 @@ impl App {
                 cursor_col: self.input.cursor_col,
                 busy_label: self.agent.busy_label.as_deref(),
                 busy_elapsed_secs,
-                live_tps: self.agent.live_tps,
+                live_tps: self.agent.metrics.live_tps,
                 spinner_tick: self.spinner_tick,
                 active_plan_confirm,
                 active_permission,
@@ -123,17 +123,17 @@ impl App {
                 project_config_active: self.active_project_config.is_some(),
                 completion: &self.input.completion,
                 pending_images: &self.input.pending_images,
-                mouse_pos: self.mouse_pos,
+                mouse_pos: self.viewport.mouse_pos,
                 hovered_link: hovered_link_owned.as_deref(),
                 feed_selection,
                 input_mouse_selection,
                 input_key_selection,
                 notice: self.notice.as_deref(),
             };
-            feed_res = render_app(f, &view, &mut self.md_cache);
-            osc8_dirty =
-                feed_res.osc8_runs != self.last_osc8_runs || feed_res.area != self.last_osc8_area;
-            if osc8_dirty && !self.last_osc8_runs.is_empty() {
+            feed_res = render_app(f, &view, &mut self.viewport.md_cache);
+            osc8_dirty = feed_res.osc8_runs != self.viewport.last_osc8_runs
+                || feed_res.area != self.viewport.last_osc8_area;
+            if osc8_dirty && !self.viewport.last_osc8_runs.is_empty() {
                 let mut new_covered: HashSet<(u16, u16)> = HashSet::new();
                 for run in &feed_res.osc8_runs {
                     let mut x = run.x_start;
@@ -147,7 +147,7 @@ impl App {
                 }
                 let area = f.area();
                 let buf = f.buffer_mut();
-                for old_run in &self.last_osc8_runs {
+                for old_run in &self.viewport.last_osc8_runs {
                     let mut x = old_run.x_start;
                     for old_cell in &old_run.cells {
                         let w = old_cell.symbol.width().max(1) as u16;
@@ -169,29 +169,18 @@ impl App {
                 }
             }
         })?;
-        self.scroll.max = feed_res.max_scroll;
-        self.rendered_links = feed_res.links;
-        self.copy_blocks = feed_res.copy_blocks;
-        self.feed_rect = feed_res.feed_rect;
-        self.feed_rows = feed_res.feed_rows;
-        self.input_rect = feed_res.input_rect;
-        self.input_rows = feed_res.input_rows;
-        self.input_row_map = feed_res.input_row_map;
-        self.scroll.bottom_bar = feed_res.scroll_bottom_bar;
-        if self.scroll.anim_target.is_none()
-            && self
-                .scroll
-                .anchor_top
-                .is_some_and(|top| top >= self.scroll.max)
-        {
-            self.scroll.anchor_top = None;
-        }
-        self.search.matches = feed_res.search_matches;
-        if self.search.matches.is_empty() {
-            self.search.current = 0;
-        } else if self.search.current >= self.search.matches.len() {
-            self.search.current = self.search.matches.len() - 1;
-        }
+        self.viewport.apply_feed_geometry(
+            feed_res.links,
+            feed_res.copy_blocks,
+            feed_res.feed_rect,
+            feed_res.feed_rows,
+            feed_res.input_rect,
+            feed_res.input_rows,
+            feed_res.input_row_map,
+        );
+        self.scroll
+            .sync_after_render(feed_res.max_scroll, feed_res.scroll_bottom_bar);
+        self.search.sync_matches(feed_res.search_matches);
         if self.search.active && self.search.pending_jump {
             self.search.pending_jump = false;
             if !self.search.matches.is_empty() {
@@ -208,14 +197,14 @@ impl App {
                 &feed_res.osc8_runs,
                 feed_res.cursor_pos,
             )?;
-            self.last_osc8_runs = feed_res.osc8_runs;
-            self.last_osc8_area = feed_res.area;
+            self.viewport.last_osc8_runs = feed_res.osc8_runs;
+            self.viewport.last_osc8_area = feed_res.area;
         }
 
-        let want_pointer = self.hovered_link.is_some() || self.hovered_copy_btn;
-        if want_pointer != self.pointer_cursor_active {
+        let want_pointer = self.viewport.want_pointer();
+        if want_pointer != self.viewport.pointer_cursor_active {
             set_pointer(terminal.backend_mut(), want_pointer);
-            self.pointer_cursor_active = want_pointer;
+            self.viewport.pointer_cursor_active = want_pointer;
         }
         Ok(())
     }

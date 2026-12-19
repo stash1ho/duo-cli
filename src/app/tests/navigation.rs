@@ -180,7 +180,7 @@ fn test_fork_and_search_navigation() {
 
     // Search navigation (n / N)
     app.scroll.max = 100;
-    app.feed_rect = Rect::new(0, 0, 80, 20);
+    app.viewport.feed_rect = Rect::new(0, 0, 80, 20);
     app.search.active = true;
     app.search.typing = false;
     app.search.query = "hello".into();
@@ -250,7 +250,7 @@ fn stale_bash_cd_result_is_ignored_after_cancel_or_new_chat() {
 #[test]
 fn search_tab_exits_typing_mode_and_jumps() {
     let mut app = make_test_app();
-    app.feed_rect = Rect::new(0, 0, 80, 20);
+    app.viewport.feed_rect = Rect::new(0, 0, 80, 20);
     app.scroll.max = 100;
     app.open_search(None);
     assert!(app.search.active);

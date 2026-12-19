@@ -1,45 +1,153 @@
-use crate::app::state::App;
-use crate::orchestrator::PlanDecision;
+use crate::app::state::{App, TurnMetrics};
 use std::time::Instant;
+
+impl TurnMetrics {
+    pub(in crate::app) fn reset(&mut self) {
+        self.clear();
+        self.turn_started_at = Some(Instant::now());
+    }
+
+    pub(in crate::app) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(in crate::app) fn mark_prompt_sent(&mut self) {
+        self.prompt_sent_at = Some(Instant::now());
+    }
+
+    pub(in crate::app) fn reset_delta_gap(&mut self) {
+        self.last_delta_at = None;
+    }
+
+    pub(in crate::app) fn record_delta(&mut self, delta: &str) {
+        let now = Instant::now();
+        let ch_cnt = delta.chars().count();
+        let est_tok = estimate_tokens(delta);
+        if let Some(prev) = self.last_delta_at {
+            let dt = now.saturating_duration_since(prev).as_secs_f32();
+            if dt <= 3.0 {
+                self.active_stream_secs += dt;
+                self.active_stream_chars = self.active_stream_chars.saturating_add(ch_cnt);
+                self.active_stream_est_tokens += est_tok;
+            }
+        }
+        self.last_delta_at = Some(now);
+        self.delta_chunks = self.delta_chunks.saturating_add(1);
+        self.stream_chars = self.stream_chars.saturating_add(ch_cnt);
+        if self.delta_chunks >= 2
+            && self.active_stream_secs >= 0.05
+            && self.active_stream_chars >= 2
+        {
+            let rate = self.active_stream_est_tokens.max(1.0) / self.active_stream_secs;
+            if rate <= 800.0 {
+                self.live_tps = Some(rate);
+            } else if let Some(total) = self
+                .prompt_sent_at
+                .or(self.turn_started_at)
+                .map(|ts| now.saturating_duration_since(ts).as_secs_f32())
+            {
+                if total >= 0.1 {
+                    let all_est = self.active_stream_est_tokens.max(1.0);
+                    self.live_tps = Some(all_est / total);
+                }
+            }
+        }
+    }
+
+    pub(in crate::app) fn record_agy_usage(
+        &mut self,
+        input: u64,
+        output: u64,
+        cumulative: bool,
+    ) -> (u64, u64) {
+        if cumulative {
+            let d_in = input.saturating_sub(self.turn_agy_in);
+            let d_out = output.saturating_sub(self.turn_agy_out);
+            self.turn_agy_in = self.turn_agy_in.max(input);
+            self.turn_agy_out = self.turn_agy_out.max(output);
+            (d_in, d_out)
+        } else {
+            (input, output)
+        }
+    }
+
+    pub(in crate::app) fn compute_usage_tps(
+        &mut self,
+        output: u64,
+        visible_output: u64,
+    ) -> Option<f32> {
+        if output == 0 && visible_output == 0 {
+            return None;
+        }
+        let gen_secs = self
+            .prompt_sent_at
+            .or(self.turn_started_at)
+            .map(|t| t.elapsed().as_secs_f32())
+            .unwrap_or(0.0);
+        let tps = compute_effective_tps(
+            visible_output,
+            output,
+            self.stream_chars,
+            self.active_stream_chars,
+            self.delta_chunks,
+            self.active_stream_secs,
+            gen_secs,
+        )?;
+        self.live_tps = Some(tps);
+        Some(tps)
+    }
+
+    pub(in crate::app) fn finalize_tps(&self, msg_content: &str) -> Option<f32> {
+        self.live_tps.or_else(|| {
+            if self.delta_chunks >= 2
+                && self.active_stream_secs >= 0.015
+                && self.active_stream_chars >= 2
+            {
+                let rate = self.active_stream_est_tokens.max(1.0) / self.active_stream_secs;
+                if rate <= 800.0 {
+                    return Some(rate);
+                }
+            }
+            let est_tok = estimate_tokens(msg_content);
+            let gen_secs = self
+                .prompt_sent_at
+                .or(self.turn_started_at)
+                .map(|t| t.elapsed().as_secs_f32())
+                .unwrap_or(0.0);
+            if est_tok > 0.0 && gen_secs > 0.0 {
+                Some(est_tok / gen_secs.max(0.05))
+            } else {
+                None
+            }
+        })
+    }
+
+    pub(in crate::app) fn elapsed_secs_u64(&self) -> Option<u64> {
+        self.turn_started_at.map(|t| t.elapsed().as_secs())
+    }
+
+    pub(in crate::app) fn elapsed_secs_f32(&self) -> Option<f32> {
+        self.turn_started_at.map(|t| t.elapsed().as_secs_f32())
+    }
+}
 
 impl App {
     pub(in crate::app) fn reset_turn_timing(&mut self) {
-        self.clear_turn_timing();
-        self.agent.turn_started_at = Some(Instant::now());
+        self.agent.metrics.reset();
     }
 
     pub(in crate::app) fn clear_turn_timing(&mut self) {
-        self.agent.turn_started_at = None;
-        self.agent.prompt_sent_at = None;
-        self.agent.last_delta_at = None;
-        self.agent.active_stream_secs = 0.0;
-        self.agent.active_stream_chars = 0;
-        self.agent.active_stream_est_tokens = 0.0;
-        self.agent.delta_chunks = 0;
-        self.agent.stream_chars = 0;
-        self.agent.live_tps = None;
-        self.agent.turn_agy_in = 0;
-        self.agent.turn_agy_out = 0;
+        self.agent.metrics.clear();
     }
 
     pub(in crate::app) fn cancel_active(&mut self) {
-        self.agent.active_turn_id = self.agent.active_turn_id.wrapping_add(1);
+        self.agent.next_turn_id();
         self.agent.steer_tx = None;
         self.agent.active_agent = None;
         if let Some(tx) = self.agent.cancel_tx.take() {
             let _ = tx.send(true);
         }
-        if let Some(pv) = self.modals.active_plan_confirm.take() {
-            let _ = pv.responder.send(PlanDecision::Cancel);
-        }
-        if let Some(perm) = self.modals.active_permission.take() {
-            let _ = perm.req.responder.send(None);
-        }
-        if let Some(q) = self.modals.active_question.take() {
-            if let Some(resp) = q.req.responder {
-                let _ = resp.send(None);
-            }
-        }
+        self.modals.cancel_overlays();
         self.agent.busy_label = None;
         self.agent.streaming_msg_idx = None;
         self.clear_turn_timing();

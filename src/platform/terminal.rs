@@ -1,5 +1,4 @@
-use crate::store::percent_decode;
-use crate::ui::Osc8Run;
+use super::links::resolve_file_uri_path;
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
 };
@@ -11,8 +10,22 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::Terminal;
 use std::io;
-use std::path::Path;
 use std::process::Stdio;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Osc8Cell {
+    pub(crate) symbol: String,
+    pub(crate) style: Style,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Osc8Run {
+    pub(crate) y: u16,
+    pub(crate) x_start: u16,
+    pub(crate) url: String,
+    pub(crate) link_id: usize,
+    pub(crate) cells: Vec<Osc8Cell>,
+}
 
 /// Normalize an OSC 8 URI: strip ASCII control characters and remove `#L...` fragments
 /// on local `file://` URLs when the fragment-stripped path exists on disk.
@@ -22,17 +35,9 @@ fn osc8_uri(raw_url: &str) -> String {
         .chars()
         .filter(|&c| (c as u32) >= 0x20 && (c as u32) != 0x7f)
         .collect();
-    if let Some(rest) = clean.strip_prefix("file://") {
-        let rest_path = rest.strip_prefix("localhost").unwrap_or(rest);
-        let decoded = percent_decode(rest_path);
-        if !Path::new(&decoded).exists() {
-            if let Some((base_uri, _)) = clean.split_once('#') {
-                if let Some((path_only, _)) = decoded.split_once('#') {
-                    if Path::new(path_only).exists() {
-                        return base_uri.to_string();
-                    }
-                }
-            }
+    if let Some((_, true)) = resolve_file_uri_path(&clean) {
+        if let Some((base_uri, _)) = clean.split_once('#') {
+            return base_uri.to_string();
         }
     }
     clean

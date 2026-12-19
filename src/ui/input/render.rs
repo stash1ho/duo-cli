@@ -189,15 +189,7 @@ pub(in crate::ui) fn render_input_box(
     f.render_widget(Paragraph::new(display_lines), inner);
 
     // Highlight active prompt selection (mouse or Shift+arrows / Alt+A).
-    if !is_empty_input
-        && !view.chat_list.open
-        && !view.model_picker.open
-        && !view.usage_modal.open
-        && !view.theme_picker.open
-        && !view.settings_modal.open
-        && !view.diff_modal.open
-        && !view.keys_modal.open
-    {
+    if !is_empty_input && !view.any_modal_open() {
         let sel_bg = t.c(&t.selection_bg);
         if let Some(((r0, c0), (r1, c1))) = view.input_key_selection {
             let buf = f.buffer_mut();
@@ -255,14 +247,7 @@ pub(in crate::ui) fn render_input_box(
         }
     }
 
-    let cursor_pos = if !view.chat_list.open
-        && !view.model_picker.open
-        && !view.usage_modal.open
-        && !view.theme_picker.open
-        && !view.settings_modal.open
-        && !view.diff_modal.open
-        && !view.keys_modal.open
-    {
+    let cursor_pos = if !view.any_modal_open() {
         let x_off = layout.cursor_col as u16;
         let y_off = layout.cursor_row.saturating_sub(start_row) as u16;
         let cx = (inner.x + x_off).min(inner.x + inner.width.saturating_sub(1));

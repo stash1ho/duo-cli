@@ -58,12 +58,10 @@ impl App {
         if self.agent.busy_label.is_some() {
             self.cancel_active();
         }
-        self.modals.active_plan_confirm = None;
-        self.modals.active_permission = None;
-        self.modals.active_question = None;
+        self.modals.clear_overlays();
         self.input.pending_images.clear();
         self.set_bash_mode(false);
-        self.md_cache.clear();
+        self.viewport.clear_cache();
         let mode_override = self.explicit_mode.take();
 
         if let Some(ref did) = entry.duo_thread_id {
@@ -136,9 +134,7 @@ impl App {
         self.spawn_save_thread();
         self.thread = DuoThread::new(self.thread.workspace.clone());
         self.set_bash_mode(false);
-        self.modals.active_plan_confirm = None;
-        self.modals.active_permission = None;
-        self.modals.active_question = None;
+        self.modals.clear_overlays();
         self.input.pending_images.clear();
         self.agent.queued_prompts.clear();
         self.tasks.clear();
@@ -160,7 +156,7 @@ impl App {
         self.selection.mouse = None;
         self.selection.input_anchor = None;
         self.close_search();
-        self.md_cache.clear();
+        self.viewport.clear_cache();
         self.scroll_to_bottom();
         self.sync_history_from_thread();
         self.set_notice("Создан новый чат");

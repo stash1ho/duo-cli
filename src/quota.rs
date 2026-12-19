@@ -427,38 +427,6 @@ pub fn parse_codex_quota_from_jsonl(content: &str) -> Option<QuotaInfo> {
     found
 }
 
-/// Format remaining reset duration concisely (e.g. `2h14m` or `3d`).
-pub fn format_reset_delta(reset_epoch: Option<i64>) -> String {
-    let Some(epoch) = reset_epoch else {
-        return String::new();
-    };
-    let now = chrono::Utc::now().timestamp();
-    let diff = epoch - now;
-    if diff <= 0 {
-        return "now".to_string();
-    }
-    let mins = diff / 60;
-    let hours = mins / 60;
-    let days = hours / 24;
-    if days >= 1 {
-        format!("{}d{}h", days, hours % 24)
-    } else if hours >= 1 {
-        format!("{}h{}m", hours, mins % 60)
-    } else {
-        format!("{}m", mins.max(1))
-    }
-}
-
-pub fn format_tokens(n: u64) -> String {
-    if n >= 1_000_000 {
-        format!("{:.1}M", n as f64 / 1_000_000.0)
-    } else if n >= 1_000 {
-        format!("{:.1}k", n as f64 / 1_000.0)
-    } else {
-        format!("{n}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

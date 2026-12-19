@@ -1,5 +1,6 @@
 use crate::app::state::{
-    AgentRuntimeState, App, InputState, ModalState, ScrollState, SearchState, SelectionState,
+    AgentRuntimeState, App, InputState, ModalState, NoticeState, ScrollState, SearchState,
+    SelectionState, ViewportState,
 };
 use crate::complete::CompletionState;
 use crate::config::AppConfig;
@@ -12,8 +13,6 @@ use crate::ui::model_picker::ModelPickerState;
 use crate::ui::settings_modal::SettingsModalState;
 use crate::ui::theme_picker::ThemePickerState;
 use crate::ui::usage_modal::UsageModalState;
-use crate::ui::MarkdownRenderCache;
-use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 
 pub(super) fn make_test_app() -> App {
@@ -62,29 +61,14 @@ pub(super) fn make_test_app() -> App {
         show_tool_details: false,
         tasks: Vec::new(),
         tasks_expanded: true,
-        rendered_links: Vec::new(),
-        copy_blocks: Vec::new(),
-        hovered_copy_btn: false,
-        feed_rect: Rect::default(),
-        feed_rows: Vec::new(),
-        input_rect: Rect::default(),
-        input_rows: Vec::new(),
-        input_row_map: Vec::new(),
+        viewport: ViewportState::default(),
         selection: SelectionState::default(),
         search: SearchState::default(),
         skills: Vec::new(),
-        mouse_pos: None,
-        hovered_link: None,
-        pointer_cursor_active: false,
-        last_osc8_runs: Vec::new(),
-        last_osc8_area: Rect::default(),
-        notice: None,
-        notice_at: None,
-        md_cache: MarkdownRenderCache::default(),
+        notice: NoticeState::default(),
         explicit_mode: None,
         user_interacted_before_continue: false,
         needs_redraw: true,
-        last_dot_hover: false,
         should_quit: false,
         tx,
         save_tx: None,

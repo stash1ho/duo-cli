@@ -22,4 +22,4 @@ pub(crate) use native::{load_native_agy_messages, load_native_codex_messages};
 pub(crate) use threads::{
     delete_duo_thread, fork_thread, is_empty_thread, list_all_chats, load_duo_thread, save_thread,
 };
-pub(crate) use workspaces::{normalize_workspace_path, percent_decode};
+pub(crate) use workspaces::normalize_workspace_path;

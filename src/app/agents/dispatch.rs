@@ -216,13 +216,13 @@ impl App {
         let (steer_tx, steer_rx) = mpsc::unbounded_channel::<SteerMessage>();
         self.agent.steer_tx = Some(steer_tx);
 
-        let (agy_orch_planner, agy_orch_executor) =
-            if agent == AgentKind::Gemini && is_agy_orchestrator_model(&model) {
-                let (p, e) = self.config.agy_orchestrator_role_ids();
-                (Some(p), Some(e))
-            } else {
-                (None, None)
-            };
+        let agy_orch_planner = if agent == AgentKind::Gemini && is_agy_orchestrator_model(&model) {
+            let (p, e) = self.config.agy_orchestrator_role_ids();
+            crate::config::sync_agy_orchestrator_settings(&p, &e);
+            Some(p)
+        } else {
+            None
+        };
 
         let (btx, mut brx) = mpsc::unbounded_channel::<BackendEvent>();
         let opts = RunOptions {
@@ -235,7 +235,6 @@ impl App {
             prompt: full_prompt,
             images,
             agy_orch_planner,
-            agy_orch_executor,
         };
         tokio::spawn(run_agent_turn(agent, opts, btx, cancel_rx, steer_rx));
 
