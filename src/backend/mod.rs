@@ -1,6 +1,7 @@
 pub mod agy;
 pub mod bash;
 pub mod codex;
+mod shared;
 
 use crate::types::{
     truncate_chars, AgentKind, BackendEvent, ChatMessage, DuoThread, MessageRole, SafetyMode,
