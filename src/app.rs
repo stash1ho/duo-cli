@@ -6687,4 +6687,17 @@ mod tests {
         let extracted = app.extract_current_mouse_selection(app.selection.unwrap());
         assert_eq!(extracted, "нужно реализовать");
     }
+
+    #[test]
+    fn global_shortcut_precedes_modal_and_chat_list_captures_escape() {
+        let mut app = make_test_app();
+        app.chat_list.open = true;
+        app.chat_list.renaming = true;
+        app.model_picker.open = true;
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!app.chat_list.renaming);
+        assert!(app.chat_list.open && app.model_picker.open);
+        app.handle_key(KeyEvent::new(KeyCode::Char('й'), KeyModifiers::CONTROL));
+        assert!(app.should_quit);
+    }
 }
