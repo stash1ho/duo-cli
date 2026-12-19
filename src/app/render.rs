@@ -172,6 +172,7 @@ impl App {
         self.viewport.apply_feed_geometry(
             feed_res.links,
             feed_res.copy_blocks,
+            feed_res.dot_anchors,
             feed_res.feed_rect,
             feed_res.feed_rows,
             feed_res.input_rect,

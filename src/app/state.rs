@@ -20,7 +20,8 @@ use crate::ui::settings_modal::SettingsModalState;
 use crate::ui::theme_picker::ThemePickerState;
 use crate::ui::usage_modal::UsageModalState;
 use crate::ui::{
-    InputRowMap, MarkdownRenderCache, Osc8Run, ScreenCopyBlock, ScreenLink, SelectableRow,
+    InputRowMap, MarkdownRenderCache, Osc8Run, ScreenCopyBlock, ScreenDotAnchor, ScreenLink,
+    SelectableRow,
 };
 use ratatui::layout::Rect;
 use std::collections::VecDeque;
@@ -184,7 +185,9 @@ impl AgentRuntimeState {
 pub(super) struct ViewportState {
     pub(super) rendered_links: Vec<ScreenLink>,
     pub(super) copy_blocks: Vec<ScreenCopyBlock>,
+    pub(super) dot_anchors: Vec<ScreenDotAnchor>,
     pub(super) hovered_copy_btn: bool,
+    pub(super) hovered_dot: Option<u16>,
     pub(super) feed_rect: Rect,
     pub(super) feed_rows: Vec<SelectableRow>,
     pub(super) input_rect: Rect,
@@ -195,7 +198,6 @@ pub(super) struct ViewportState {
     pub(super) pointer_cursor_active: bool,
     pub(super) last_osc8_runs: Vec<Osc8Run>,
     pub(super) last_osc8_area: Rect,
-    pub(super) last_dot_hover: bool,
     pub(super) md_cache: MarkdownRenderCache,
 }
 
@@ -205,6 +207,7 @@ impl ViewportState {
         &mut self,
         links: Vec<ScreenLink>,
         copy_blocks: Vec<ScreenCopyBlock>,
+        dot_anchors: Vec<ScreenDotAnchor>,
         feed_rect: Rect,
         feed_rows: Vec<SelectableRow>,
         input_rect: Rect,
@@ -213,6 +216,7 @@ impl ViewportState {
     ) {
         self.rendered_links = links;
         self.copy_blocks = copy_blocks;
+        self.dot_anchors = dot_anchors;
         self.feed_rect = feed_rect;
         self.feed_rows = feed_rows;
         self.input_rect = input_rect;
@@ -224,17 +228,20 @@ impl ViewportState {
         if blocked {
             self.hovered_link = None;
             self.hovered_copy_btn = false;
+            self.hovered_dot = None;
             return;
         }
         let Some((mx, my)) = self.mouse_pos else {
             self.hovered_link = None;
             self.hovered_copy_btn = false;
+            self.hovered_dot = None;
             return;
         };
         if let Some(bar) = bottom_bar {
             if my == bar.y && mx >= bar.x && mx < bar.x + bar.width {
                 self.hovered_link = None;
                 self.hovered_copy_btn = false;
+                self.hovered_dot = None;
                 return;
             }
         }
@@ -246,6 +253,11 @@ impl ViewportState {
         self.hovered_copy_btn = self.copy_blocks.iter().any(|b| {
             b.btn_x_start < b.btn_x_end && my == b.btn_y && mx >= b.btn_x_start && mx < b.btn_x_end
         });
+        self.hovered_dot = self
+            .dot_anchors
+            .iter()
+            .find(|d| my == d.y && mx >= d.x_start && mx < d.x_end)
+            .map(|d| d.y);
     }
 
     pub(super) fn want_pointer(&self) -> bool {

@@ -341,3 +341,272 @@ fn tool_and_shell_frames_across_styles() {
         ]
     );
 }
+
+#[test]
+fn cached_feed_matches_fresh_render_across_scroll_streaming_search_and_toggles() {
+    use crate::theme::ThemePreset;
+    use crate::types::{ToolCategory, ToolStatus};
+    use ratatui::{backend::TestBackend, Terminal};
+
+    fn link_tuples(links: &[crate::ui::ScreenLink]) -> Vec<(u16, u16, u16, String, usize)> {
+        links
+            .iter()
+            .map(|l| (l.y, l.x_start, l.x_end, l.url.clone(), l.link_id))
+            .collect()
+    }
+
+    fn copy_tuples(
+        blocks: &[crate::ui::ScreenCopyBlock],
+    ) -> Vec<(u16, u16, u16, u16, u16, String, &'static str)> {
+        blocks
+            .iter()
+            .map(|b| {
+                (
+                    b.y_start,
+                    b.y_end,
+                    b.btn_y,
+                    b.btn_x_start,
+                    b.btn_x_end,
+                    b.text.clone(),
+                    b.label,
+                )
+            })
+            .collect()
+    }
+
+    fn assert_warm_matches_cold(
+        label: &str,
+        warm: &mut MarkdownRenderCache,
+        view: &UiView<'_>,
+        size: (u16, u16),
+    ) {
+        let mut t_warm = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+        let mut t_cold = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+        let mut cold = MarkdownRenderCache::default();
+        let mut r_warm = crate::ui::FeedRenderResult::default();
+        let mut r_cold = crate::ui::FeedRenderResult::default();
+        t_warm
+            .draw(|f| {
+                r_warm = render_app(f, view, warm);
+            })
+            .unwrap();
+        t_cold
+            .draw(|f| {
+                r_cold = render_app(f, view, &mut cold);
+            })
+            .unwrap();
+
+        assert_eq!(
+            frame_hash(&t_warm.backend().buffer().content),
+            frame_hash(&t_cold.backend().buffer().content),
+            "{label}: frame pixels diverged"
+        );
+        assert_eq!(r_warm.max_scroll, r_cold.max_scroll, "{label}: max_scroll");
+        assert_eq!(
+            r_warm.search_matches, r_cold.search_matches,
+            "{label}: search_matches"
+        );
+        assert_eq!(
+            link_tuples(&r_warm.links),
+            link_tuples(&r_cold.links),
+            "{label}: links"
+        );
+        assert_eq!(
+            copy_tuples(&r_warm.copy_blocks),
+            copy_tuples(&r_cold.copy_blocks),
+            "{label}: copy_blocks"
+        );
+        assert_eq!(
+            r_warm.dot_anchors, r_cold.dot_anchors,
+            "{label}: dot_anchors"
+        );
+    }
+
+    let mut theme = Theme::from_preset(ThemePreset::Midnight);
+    let mut config = fixed_config();
+    let mut thread = DuoThread::new("/work/diff-oracle".into());
+    thread.messages.push(ChatMessage::basic(
+        MessageRole::User,
+        "Первый вопрос с пример и ссылкой",
+    ));
+    thread.messages.push(ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gemini),
+        "Ответ 1: [doc](https://example.org/1)\n\n```rust\nfn a() {}\n```\n\nпример здесь",
+    ));
+    thread.messages.push(ChatMessage::basic(
+        MessageRole::OrchStep {
+            from: AgentKind::Gemini,
+            to: AgentKind::Gpt,
+            phase: "Execute".into(),
+        },
+        "",
+    ));
+    for i in 0..4usize {
+        let mut tm = ChatMessage::basic(
+            MessageRole::Tool(AgentKind::Gpt),
+            format!("codex: read file_{i}.rs"),
+        );
+        tm.tool_category = Some(ToolCategory::Explore);
+        tm.tool_status = Some(if i == 3 {
+            ToolStatus::Running
+        } else {
+            ToolStatus::Success
+        });
+        if i == 1 {
+            tm.tool_diff = Some("- old\n+ new".into());
+        }
+        thread.messages.push(tm);
+    }
+    thread.messages.push(ChatMessage::basic(
+        MessageRole::Bash {
+            command: "echo ok".into(),
+            exit_code: Some(0),
+        },
+        "ok\nпример bash",
+    ));
+    thread.messages.push(ChatMessage::basic(
+        MessageRole::System,
+        "Системное сообщение пример",
+    ));
+    let mut tail = ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gpt),
+        "Финальный [link](https://example.org/2) пример",
+    );
+    tail.response_secs = Some(2.4);
+    tail.tokens_per_sec = Some(42.5);
+    thread.messages.push(tail);
+    for msg in &mut thread.messages {
+        msg.timestamp = chrono::DateTime::UNIX_EPOCH;
+    }
+
+    let mut warm = MarkdownRenderCache::default();
+
+    // 1. Scroll positions
+    for (idx, anchor) in [None, Some(0), Some(4), Some(10), None]
+        .into_iter()
+        .enumerate()
+    {
+        with_view(&theme, &config, &thread, |mut view| {
+            view.scroll_anchor_top = anchor;
+            assert_warm_matches_cold(&format!("scroll_{idx}"), &mut warm, &view, (100, 30));
+        });
+    }
+
+    // 2. Streaming deltas on tail assistant message
+    for step in 0..5usize {
+        if let Some(last) = thread.messages.last_mut() {
+            last.content.push_str(&format!(" дельта_{step} пример"));
+        }
+        with_view(&theme, &config, &thread, |mut view| {
+            view.busy_label = Some("working");
+            view.spinner_tick = step * 3;
+            assert_warm_matches_cold(&format!("stream_{step}"), &mut warm, &view, (100, 30));
+        });
+    }
+
+    // 3. Toggles: show_tool_details and show_response_stats
+    for details in [false, true, false] {
+        for stats in [false, true, false] {
+            config.show_response_stats = stats;
+            with_view(&theme, &config, &thread, |mut view| {
+                view.show_tool_details = details;
+                view.busy_label = Some("working");
+                view.spinner_tick = 5;
+                assert_warm_matches_cold(
+                    &format!("toggle_d{details}_s{stats}"),
+                    &mut warm,
+                    &view,
+                    (100, 30),
+                );
+            });
+        }
+    }
+
+    // 4. Search queries (including empty and None)
+    for (label, search) in [
+        (
+            "search_пример",
+            Some(ChatSearchView {
+                query: "пример",
+                typing: false,
+                current: 0,
+                total: 1,
+                active_line: None,
+            }),
+        ),
+        (
+            "search_delta",
+            Some(ChatSearchView {
+                query: "ДЕЛЬТА",
+                typing: true,
+                current: 0,
+                total: 1,
+                active_line: Some(12),
+            }),
+        ),
+        (
+            "search_empty",
+            Some(ChatSearchView {
+                query: "   ",
+                typing: true,
+                current: 0,
+                total: 0,
+                active_line: None,
+            }),
+        ),
+        ("search_none", None),
+    ] {
+        with_view(&theme, &config, &thread, |mut view| {
+            view.search = search;
+            assert_warm_matches_cold(label, &mut warm, &view, (100, 30));
+        });
+    }
+
+    // 5. spinner_tick updates with Running tool and after completing it
+    for tick in [1usize, 4, 7] {
+        with_view(&theme, &config, &thread, |mut view| {
+            view.busy_label = Some("working");
+            view.spinner_tick = tick;
+            assert_warm_matches_cold(
+                &format!("spinner_active_{tick}"),
+                &mut warm,
+                &view,
+                (100, 30),
+            );
+        });
+    }
+    if let Some(m) = thread
+        .messages
+        .iter_mut()
+        .find(|m| m.tool_status == Some(ToolStatus::Running))
+    {
+        m.tool_status = Some(ToolStatus::Success);
+    }
+    for tick in [2usize, 6] {
+        with_view(&theme, &config, &thread, |mut view| {
+            view.busy_label = Some("working");
+            view.spinner_tick = tick;
+            assert_warm_matches_cold(&format!("spinner_idle_{tick}"), &mut warm, &view, (100, 30));
+        });
+    }
+
+    // 6. Theme switches
+    for preset in [ThemePreset::Agy, ThemePreset::Codex, ThemePreset::Midnight] {
+        theme = Theme::from_preset(preset);
+        with_view(&theme, &config, &thread, |view| {
+            assert_warm_matches_cold(&format!("theme_{preset:?}"), &mut warm, &view, (100, 30));
+        });
+    }
+
+    // 7. Terminal resizes
+    for size in [(70u16, 20u16), (140, 40), (100, 30)] {
+        with_view(&theme, &config, &thread, |view| {
+            assert_warm_matches_cold(
+                &format!("resize_{}x{}", size.0, size.1),
+                &mut warm,
+                &view,
+                size,
+            );
+        });
+    }
+}

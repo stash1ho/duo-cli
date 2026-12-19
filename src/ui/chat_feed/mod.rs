@@ -2,6 +2,8 @@ use crate::types::AgentKind;
 use crate::ui::markdown::{LineWrapMeta, LinkSpan};
 use ratatui::text::Line;
 
+mod cache;
+pub(in crate::ui) use cache::FeedRenderCache;
 mod render;
 pub(super) use render::render_chat_feed;
 mod agy_tools;
@@ -31,6 +33,7 @@ struct DotAnchor {
     tokens_per_sec: Option<f32>,
 }
 
+#[derive(Clone)]
 struct FeedCopyBlock {
     start_line: usize,
     end_line: usize,

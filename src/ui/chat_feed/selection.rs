@@ -6,8 +6,7 @@ use unicode_width::UnicodeWidthStr;
 pub(super) fn capture_rows(
     f: &mut Frame,
     inner: Rect,
-    line_meta: &[LineWrapMeta],
-    top_offset: usize,
+    visible_meta: &[LineWrapMeta],
 ) -> Vec<SelectableRow> {
     // Capture exact rendered rows before overlays so text selection copies clean feed text.
     let mut feed_rows: Vec<SelectableRow> = Vec::with_capacity(inner.height as usize);
@@ -25,10 +24,7 @@ pub(super) fn capture_rows(
                 row.push_str(sym);
                 x = x.saturating_add(w.max(1) as u16);
             }
-            let meta = line_meta
-                .get(top_offset + rel_y)
-                .copied()
-                .unwrap_or_default();
+            let meta = visible_meta.get(rel_y).copied().unwrap_or_default();
             feed_rows.push(SelectableRow {
                 text: row.trim_end().to_string(),
                 join_prev: meta.join_prev,

@@ -4,7 +4,7 @@ use std::process::{Command as StdCommand, Stdio};
 
 /// Decode a local `file://` URI and strip a `#...` fragment when the bare path exists on disk.
 /// Returns `Some((path, fragment_stripped))`, or `None` for non-`file://` URLs.
-pub(super) fn resolve_file_uri_path(raw_uri: &str) -> Option<(String, bool)> {
+fn resolve_file_uri_path(raw_uri: &str) -> Option<(String, bool)> {
     let rest = raw_uri.strip_prefix("file://")?;
     let rest = rest.strip_prefix("localhost").unwrap_or(rest);
     let decoded = percent_decode(rest);
@@ -29,8 +29,9 @@ fn resolve_open_target(raw_url: &str) -> String {
 
 /// Open a URL or local `file://` path asynchronously without blocking or corrupting the TUI.
 pub(crate) fn spawn_open_link(url: &str) {
-    let target = resolve_open_target(url);
+    let url = url.to_string();
     tokio::task::spawn_blocking(move || {
+        let target = resolve_open_target(&url);
         let _ = StdCommand::new("xdg-open")
             .arg(&target)
             .stdin(Stdio::null())

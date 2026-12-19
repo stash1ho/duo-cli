@@ -2,9 +2,9 @@ use super::{links, scrolling, search, selection};
 use crate::theme::Theme;
 use crate::types::{truncate_chars, AgentKind};
 use crate::ui::cache::MarkdownRenderCache;
-use crate::ui::chat_feed::{DotAnchor, FeedLines};
+use crate::ui::chat_feed::DotAnchor;
 use crate::ui::selection::highlight_mouse_rect_selection;
-use crate::ui::view::{FeedRenderResult, UiView};
+use crate::ui::view::{FeedRenderResult, ScreenDotAnchor, UiView};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -32,30 +32,37 @@ pub(in crate::ui) fn render_chat_feed(
 
     let content_width = (inner.width as usize).max(12);
 
-    let FeedLines {
-        lines,
-        line_meta,
-        all_links,
-        all_copy_blocks,
-        dot_anchors,
-        ..
-    } = FeedLines::build(view, content_width, cache);
-    let search_matches = search::search_matches(view, &lines);
-    let total_lines = lines.len();
+    let MarkdownRenderCache { md, feed } = cache;
+    feed.sync(view, content_width, md);
+    let search_matches = feed.search_matches(view);
+    let total_lines = feed.total_lines();
     let visible_h = inner.height as usize;
     let (max_scroll, top_offset, lines_below) =
         scrolling::resolve_feed_scroll(total_lines, visible_h, view.scroll_anchor_top);
     let visible_end = (top_offset + visible_h).min(total_lines);
 
-    let visible_slice = lines[top_offset..visible_end].to_vec();
-    f.render_widget(Paragraph::new(visible_slice), inner);
+    let visible = feed.collect_visible(top_offset, visible_end);
+    f.render_widget(Paragraph::new(visible.lines), inner);
 
-    let feed_rows = selection::capture_rows(f, inner, &line_meta, top_offset);
+    let feed_rows = selection::capture_rows(f, inner, &visible.meta);
     search::highlight(f, view, inner, top_offset, &feed_rows);
     let scroll_bottom_bar = scrolling::bottom_bar(f, inner, lines_below, t);
     // Hover tooltip strictly over the assistant dot `•`
     let modal_open = view.any_modal_open();
     let no_modal = !modal_open && !view.any_overlay_open();
+    let screen_dot_anchors: Vec<ScreenDotAnchor> = if no_modal {
+        visible
+            .dot_anchors
+            .iter()
+            .map(|(abs_line, _)| ScreenDotAnchor {
+                y: inner.y + (*abs_line - top_offset) as u16,
+                x_start: inner.x,
+                x_end: inner.x.saturating_add(2).min(inner.x + inner.width),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut tooltip_rect: Option<Rect> = None;
     if no_modal {
         if let Some((mx, my)) = view.mouse_pos {
@@ -64,11 +71,11 @@ pub(in crate::ui) fn render_chat_feed(
                 && mx >= inner.x
                 && mx <= inner.x.saturating_add(1)
             {
-                if let Some(anchor) = dot_anchors.iter().find(|a| {
-                    a.line_idx >= top_offset
-                        && a.line_idx < visible_end
-                        && inner.y + (a.line_idx - top_offset) as u16 == my
-                }) {
+                if let Some((_, anchor)) = visible
+                    .dot_anchors
+                    .iter()
+                    .find(|(abs_line, _)| inner.y + (*abs_line - top_offset) as u16 == my)
+                {
                     tooltip_rect = render_dot_tooltip(f, inner, anchor, my, t, border_type);
                 }
             }
@@ -83,7 +90,7 @@ pub(in crate::ui) fn render_chat_feed(
         scroll_bottom_bar,
         tooltip_rect,
     }
-    .project(all_links, all_copy_blocks);
+    .project(visible.links, visible.copy_blocks);
     // Visually highlight active mouse text selection.
     if !modal_open {
         if let Some((a, b)) = view.feed_selection {
@@ -97,6 +104,7 @@ pub(in crate::ui) fn render_chat_feed(
         max_scroll,
         links: screen_links,
         copy_blocks: screen_copy_blocks,
+        dot_anchors: screen_dot_anchors,
         scroll_bottom_bar,
         osc8_runs,
         cursor_pos: None,

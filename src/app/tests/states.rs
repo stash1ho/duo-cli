@@ -2,6 +2,7 @@ use crate::app::state::{
     ActivePermissionOverlay, ActivePlanConfirmOverlay, ActiveQuestionOverlay, InputState,
     ModalState, NoticeState, ScrollState, SearchState, TurnMetrics, ViewportState,
 };
+use crate::app::tests::fixtures::make_test_app;
 use crate::complete::CompletionState;
 use crate::orchestrator::PlanDecision;
 use crate::types::{AgentKind, PermissionRequest, QuestionRequest};
@@ -12,7 +13,8 @@ use crate::ui::model_picker::ModelPickerState;
 use crate::ui::settings_modal::SettingsModalState;
 use crate::ui::theme_picker::ThemePickerState;
 use crate::ui::usage_modal::UsageModalState;
-use crate::ui::{ScreenCopyBlock, ScreenLink};
+use crate::ui::{ScreenCopyBlock, ScreenDotAnchor, ScreenLink};
+use crossterm::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
@@ -210,6 +212,11 @@ fn viewport_state_hover_pointer_and_hit_rects() {
             text: "code".into(),
             label: "код",
         }],
+        vec![ScreenDotAnchor {
+            y: 2,
+            x_start: 1,
+            x_end: 3,
+        }],
         Rect::new(1, 0, 40, 15),
         Vec::new(),
         Rect::new(1, 16, 40, 3),
@@ -279,4 +286,54 @@ fn notice_state_set_expire_and_clear() {
     n.at = Some(Instant::now() - Duration::from_secs(5));
     assert!(n.expire_if_elapsed(Duration::from_secs(4)));
     assert!(n.as_deref().is_none());
+}
+
+#[test]
+fn mouse_move_left_margin_redraws_only_on_dot_hover_change() {
+    let mut app = make_test_app();
+    app.viewport.dot_anchors.push(ScreenDotAnchor {
+        y: 4,
+        x_start: 1,
+        x_end: 3,
+    });
+    let move_ev = |col: u16, row: u16| {
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+
+    // Non-dot cells in columns 0..=3 must not trigger redraws.
+    app.needs_redraw = false;
+    for (c, r) in [(0, 1), (1, 1), (2, 1), (3, 1), (0, 4), (3, 4)] {
+        app.handle_term_event(move_ev(c, r));
+        assert!(
+            !app.needs_redraw,
+            "unexpected redraw at ({c}, {r}) outside dot anchor"
+        );
+    }
+
+    // Entering dot triggers exactly one redraw; staying inside same dot triggers none.
+    app.handle_term_event(move_ev(1, 4));
+    assert!(app.needs_redraw);
+    assert_eq!(app.viewport.hovered_dot, Some(4));
+
+    app.needs_redraw = false;
+    app.handle_term_event(move_ev(2, 4));
+    assert!(!app.needs_redraw);
+    assert_eq!(app.viewport.hovered_dot, Some(4));
+
+    // Leaving dot triggers one redraw.
+    app.handle_term_event(move_ev(2, 5));
+    assert!(app.needs_redraw);
+    assert_eq!(app.viewport.hovered_dot, None);
+
+    // When modal is open, hovering over dot does not trigger redraw.
+    app.needs_redraw = false;
+    app.modals.settings_modal.open = true;
+    app.handle_term_event(move_ev(1, 4));
+    assert!(!app.needs_redraw);
+    assert_eq!(app.viewport.hovered_dot, None);
 }

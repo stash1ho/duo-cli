@@ -37,6 +37,13 @@ pub struct ScreenCopyBlock {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenDotAnchor {
+    pub y: u16,
+    pub x_start: u16,
+    pub x_end: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputRowMap {
     pub raw_row: usize,
     pub seg_start: usize,
@@ -49,6 +56,7 @@ pub struct FeedRenderResult {
     pub max_scroll: usize,
     pub links: Vec<ScreenLink>,
     pub copy_blocks: Vec<ScreenCopyBlock>,
+    pub dot_anchors: Vec<ScreenDotAnchor>,
     pub scroll_bottom_bar: Option<Rect>,
     pub osc8_runs: Vec<Osc8Run>,
     pub cursor_pos: Option<(u16, u16)>,

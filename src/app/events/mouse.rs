@@ -24,16 +24,14 @@ impl App {
             MouseEventKind::Moved => {
                 let prev_hover = self.viewport.hovered_link.clone();
                 let prev_copy_hover = self.viewport.hovered_copy_btn;
+                let prev_dot_hover = self.viewport.hovered_dot;
                 self.update_hovered_link();
-                let dot_hover = m.column <= 3;
                 if self.viewport.hovered_link != prev_hover
                     || self.viewport.hovered_copy_btn != prev_copy_hover
-                    || dot_hover
-                    || self.viewport.last_dot_hover
+                    || self.viewport.hovered_dot != prev_dot_hover
                 {
                     self.needs_redraw = true;
                 }
-                self.viewport.last_dot_hover = dot_hover;
             }
             MouseEventKind::ScrollUp => {
                 let step = self.config.scroll_lines_per_tick.clamp(1, 20);

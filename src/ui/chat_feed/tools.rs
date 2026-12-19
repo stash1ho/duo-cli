@@ -66,6 +66,24 @@ pub(super) fn tool_dot_span(status: ToolStatus, t: &Theme) -> Span<'static> {
     }
 }
 
+pub(super) fn tool_group_uses_spinner(
+    tool_style: ToolStyle,
+    busy: bool,
+    is_active_tail_group: bool,
+    group: &[ChatMessage],
+) -> bool {
+    if tool_style != ToolStyle::Agy || !busy {
+        return false;
+    }
+    group.iter().enumerate().any(|(idx, item)| {
+        let clean = strip_prefix(&item.content);
+        let status = infer_tool_status(item, clean);
+        let cat = infer_tool_category(item, clean);
+        status == ToolStatus::Running
+            || (is_active_tail_group && cat == ToolCategory::Thought && idx + 1 == group.len())
+    })
+}
+
 pub(super) fn strip_prefix(mut s: &str) -> &str {
     loop {
         if let Some(rest) = s.strip_prefix("agy: ") {

@@ -1,4 +1,3 @@
-use super::links::resolve_file_uri_path;
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
 };
@@ -27,15 +26,15 @@ pub(crate) struct Osc8Run {
     pub(crate) cells: Vec<Osc8Cell>,
 }
 
-/// Normalize an OSC 8 URI: strip ASCII control characters and remove `#L...` fragments
-/// on local `file://` URLs when the fragment-stripped path exists on disk.
+/// Normalize an OSC 8 URI: strip ASCII control characters and remove `#...` fragments
+/// on local `file://` URLs without performing filesystem I/O.
 fn osc8_uri(raw_url: &str) -> String {
     let clean: String = raw_url
         .trim()
         .chars()
         .filter(|&c| (c as u32) >= 0x20 && (c as u32) != 0x7f)
         .collect();
-    if let Some((_, true)) = resolve_file_uri_path(&clean) {
+    if clean.starts_with("file://") {
         if let Some((base_uri, _)) = clean.split_once('#') {
             return base_uri.to_string();
         }
@@ -235,27 +234,21 @@ pub(crate) fn enter_terminal() -> io::Result<Terminal<CrosstermBackend<io::Stdou
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
     #[test]
-    fn test_osc8_uri_sanitizes_controls_and_existing_file_fragments() {
+    fn test_osc8_uri_sanitizes_controls_and_file_fragments_without_io() {
         assert_eq!(
-            osc8_uri(" https://example.com/a\x1b\n?b=1\x7f "),
-            "https://example.com/a?b=1"
+            osc8_uri(" https://example.com/a\x1b\n?b=1\x7f#section "),
+            "https://example.com/a?b=1#section"
         );
-
-        let tmp = std::env::temp_dir().join("duo_osc8_uri_test");
-        let _ = fs::create_dir_all(&tmp);
-        let file = tmp.join("demo.rs");
-        fs::write(&file, b"fn main() {}").unwrap();
-
-        let with_frag = format!("file://{}#L10-L20", file.display());
-        let expected = format!("file://{}", file.display());
-        assert_eq!(osc8_uri(&with_frag), expected);
-
-        let missing_with_frag = "file:///nonexistent_duo_path_xyz.rs#L5";
-        assert_eq!(osc8_uri(missing_with_frag), missing_with_frag);
-
-        let _ = fs::remove_dir_all(&tmp);
+        assert_eq!(
+            osc8_uri("file:///any/path/demo.rs#L10-L20"),
+            "file:///any/path/demo.rs"
+        );
+        assert_eq!(osc8_uri("file:///any/doc.md#heading"), "file:///any/doc.md");
+        assert_eq!(
+            osc8_uri("file:///any/path/file%23name.rs#L5"),
+            "file:///any/path/file%23name.rs"
+        );
     }
 
     #[test]

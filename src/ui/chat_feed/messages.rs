@@ -1,6 +1,6 @@
 use crate::theme::{ThemePreset, UserMessageStyle};
-use crate::types::{truncate_chars, AgentKind, ChatMessage, MessageRole};
-use crate::ui::cache::MarkdownRenderCache;
+use crate::types::{truncate_chars, AgentKind, ChatMessage};
+use crate::ui::cache::MarkdownCacheStore;
 use crate::ui::chat_feed::{DotAnchor, FeedCopyBlock, FeedLines};
 use crate::ui::markdown;
 use crate::ui::markdown::{CodeBlockSpan, LineWrapMeta, LinkSpan, RowWrapJoin};
@@ -69,94 +69,55 @@ fn push_offset_code_blocks(
 }
 
 impl FeedLines {
-    pub(super) fn build(
+    pub(super) fn orch_step(
+        &mut self,
         view: &UiView<'_>,
         content_width: usize,
-        cache: &mut MarkdownRenderCache,
-    ) -> Self {
+        from: AgentKind,
+        to: AgentKind,
+        phase: &str,
+    ) {
         let t = view.theme;
-        let mut feed = Self {
-            next_link_id_base: 1,
-            ..Self::default()
-        };
-        let msgs = &view.thread.messages;
-        let mut msg_idx = 0usize;
-        while msg_idx < msgs.len() {
-            let msg = &msgs[msg_idx];
-            match &msg.role {
-                MessageRole::User => feed.user(view, content_width, msg),
-                MessageRole::Assistant(agent) => {
-                    feed.assistant(view, content_width, msg, agent, cache)
-                }
-                MessageRole::Tool(_) => {
-                    let group_start = msg_idx;
-                    while msg_idx < msgs.len() && matches!(msgs[msg_idx].role, MessageRole::Tool(_))
-                    {
-                        msg_idx += 1;
-                    }
-                    let group = &msgs[group_start..msg_idx];
-                    let is_active_tail_group = view.busy_label.is_some()
-                        && msgs[msg_idx..].iter().all(|m| {
-                            matches!(m.role, MessageRole::Assistant(_))
-                                && m.content.trim().is_empty()
-                        });
-
-                    feed.tools(view, content_width, group, is_active_tail_group);
-                    continue;
-                }
-                MessageRole::OrchStep { from, to, phase } => {
-                    let text = format!(
-                        "── {} Оркестратор: {} → {} · {} ──",
-                        t.orch_icon,
-                        from.label(),
-                        to.label(),
-                        phase
-                    );
-                    for (part, join) in markdown::wrap_plain_with_joins(&text, content_width) {
-                        feed.lines.push(Line::from(Span::styled(
-                            part,
-                            Style::default()
-                                .fg(t.c(&t.orch_color))
-                                .add_modifier(Modifier::BOLD),
-                        )));
-                        feed.line_meta.push(LineWrapMeta {
-                            join_prev: join,
-                            cont_prefix_cols: 0,
-                            lead_skip_cols: 0,
-                        });
-                    }
-                }
-
-                MessageRole::Bash { command, exit_code } => {
-                    feed.bash(view, content_width, msg, command, *exit_code)
-                }
-                MessageRole::System => {
-                    for (s_i, (part, join)) in markdown::wrap_plain_with_joins(
-                        &format!("• {}", msg.content),
-                        content_width,
-                    )
-                    .into_iter()
-                    .enumerate()
-                    {
-                        feed.lines.push(Line::from(Span::styled(
-                            part,
-                            Style::default().fg(t.c(&t.muted)),
-                        )));
-                        feed.line_meta.push(LineWrapMeta {
-                            join_prev: if s_i == 0 { RowWrapJoin::Newline } else { join },
-                            cont_prefix_cols: 0,
-                            lead_skip_cols: 0,
-                        });
-                    }
-                }
-            }
-
-            msg_idx += 1;
+        let text = format!(
+            "── {} Оркестратор: {} → {} · {} ──",
+            t.orch_icon,
+            from.label(),
+            to.label(),
+            phase
+        );
+        for (part, join) in markdown::wrap_plain_with_joins(&text, content_width) {
+            self.lines.push(Line::from(Span::styled(
+                part,
+                Style::default()
+                    .fg(t.c(&t.orch_color))
+                    .add_modifier(Modifier::BOLD),
+            )));
+            self.line_meta.push(LineWrapMeta {
+                join_prev: join,
+                cont_prefix_cols: 0,
+                lead_skip_cols: 0,
+            });
         }
-        feed
     }
 
-    fn user(&mut self, view: &UiView<'_>, content_width: usize, msg: &ChatMessage) {
+    pub(super) fn system(&mut self, view: &UiView<'_>, content_width: usize, msg: &ChatMessage) {
+        let t = view.theme;
+        let style = Style::default().fg(t.c(&t.muted));
+        for (s_i, (part, join)) in
+            markdown::wrap_plain_with_joins(&format!("• {}", msg.content), content_width)
+                .into_iter()
+                .enumerate()
+        {
+            self.lines.push(Line::from(Span::styled(part, style)));
+            self.line_meta.push(LineWrapMeta {
+                join_prev: if s_i == 0 { RowWrapJoin::Newline } else { join },
+                cont_prefix_cols: 0,
+                lead_skip_cols: 0,
+            });
+        }
+    }
+
+    pub(super) fn user(&mut self, view: &UiView<'_>, content_width: usize, msg: &ChatMessage) {
         let t = view.theme;
         let agy_flush = t.preset == ThemePreset::Agy;
         let strip = t.user_msg_style == UserMessageStyle::Strip;
@@ -257,13 +218,14 @@ impl FeedLines {
         self.line_meta.push(LineWrapMeta::default());
     }
 
-    fn assistant(
+    pub(super) fn assistant(
         &mut self,
         view: &UiView<'_>,
         content_width: usize,
         msg: &ChatMessage,
         agent: &AgentKind,
-        cache: &mut MarkdownRenderCache,
+        md: &mut MarkdownCacheStore,
+        md_theme_hash: u64,
     ) {
         let t = view.theme;
         let reply_width = content_width.saturating_sub(2).max(10);
@@ -298,7 +260,8 @@ impl FeedLines {
             reply_width
         };
         let asst_col_off = if agy_flush { 0 } else { 2 };
-        let rich = cache.get_or_render(&msg.id, &msg.content, asst_width, t);
+        let rich =
+            md.get_or_render_with_theme_hash(&msg.id, &msg.content, asst_width, t, md_theme_hash);
         let base_line = self.lines.len();
         push_offset_links(
             &rich.links,
@@ -369,7 +332,7 @@ impl FeedLines {
         self.line_meta.push(LineWrapMeta::default());
     }
 
-    fn bash(
+    pub(super) fn bash(
         &mut self,
         view: &UiView<'_>,
         content_width: usize,

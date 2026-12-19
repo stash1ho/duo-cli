@@ -2,7 +2,6 @@ use crate::ui::markdown::SelectableRow;
 use crate::ui::view::UiView;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
-use ratatui::text::Line;
 use ratatui::Frame;
 use unicode_width::UnicodeWidthChar;
 
@@ -35,27 +34,6 @@ fn find_query_col_ranges(row: &str, q_low: &str) -> Vec<(usize, usize)> {
     out
 }
 
-pub(super) fn search_matches(view: &UiView<'_>, lines: &[Line<'_>]) -> Vec<usize> {
-    let search_matches: Vec<usize> = if let Some(ref sr) = view.search {
-        let q = sr.query.trim().to_lowercase();
-        if q.is_empty() {
-            Vec::new()
-        } else {
-            lines
-                .iter()
-                .enumerate()
-                .filter_map(|(i, l)| {
-                    let row: String = l.spans.iter().map(|s| s.content.as_ref()).collect();
-                    row.to_lowercase().contains(&q).then_some(i)
-                })
-                .collect()
-        }
-    } else {
-        Vec::new()
-    };
-
-    search_matches
-}
 pub(super) fn highlight(
     f: &mut Frame,
     view: &UiView<'_>,

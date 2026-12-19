@@ -18,6 +18,11 @@ impl App {
     ) -> std::io::Result<()> {
         let mut events = EventStream::new();
         let mut ticker = tokio::time::interval(Duration::from_millis(120));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut scroll_ticker = tokio::time::interval(Duration::from_millis(16));
+        scroll_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut spinner_ticker = tokio::time::interval(Duration::from_millis(45));
+        spinner_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut tick_count: usize = 0;
 
         loop {
@@ -49,12 +54,12 @@ impl App {
             }
 
             tokio::select! {
-                _ = tokio::time::sleep(Duration::from_millis(16)), if self.scroll.anim_target.is_some() => {
+                _ = scroll_ticker.tick(), if self.scroll.anim_target.is_some() => {
                     if self.step_smooth_scroll() {
                         self.needs_redraw = true;
                     }
                 }
-                _ = tokio::time::sleep(Duration::from_millis(45)), if self.agent.busy_label.is_some() => {
+                _ = spinner_ticker.tick(), if self.agent.busy_label.is_some() => {
                     self.spinner_tick = self.spinner_tick.wrapping_add(1);
                     self.needs_redraw = true;
                 }
