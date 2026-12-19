@@ -18,7 +18,7 @@
 - Установленные и авторизованные CLI `agy` и/или `codex` в `PATH`
 
 ```bash
-git clone <url-репозитория>
+git clone https://github.com/stash1ho/duo-cli.git
 cd duo-cli
 cargo build --release
 ./target/release/duo
