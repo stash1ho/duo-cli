@@ -55,19 +55,64 @@ pub const PALETTE_SWATCHES: &[&str] = &[
 
 const COLOR_SLOTS: &[(&str, fn(&Theme) -> &str, fn(&mut Theme, String))] = &[
     ("Фон экрана (bg)", |t| &t.bg, |t, v| t.bg = v),
-    ("Поверхность / ввод (surface)", |t| &t.surface, |t, v| t.surface = v),
-    ("Рамки (border)", |t| &t.border, |t, v| { t.border = v.clone(); t.code_border = v; }),
+    (
+        "Поверхность / ввод (surface)",
+        |t| &t.surface,
+        |t, v| t.surface = v,
+    ),
+    (
+        "Рамки (border)",
+        |t| &t.border,
+        |t, v| {
+            t.border = v.clone();
+            t.code_border = v;
+        },
+    ),
     ("Основной текст (text)", |t| &t.text, |t, v| t.text = v),
-    ("Вторичный текст (muted)", |t| &t.muted, |t, v| { t.muted = v.clone(); t.tool_color = v; }),
-    ("Акцент / ссылки (accent)", |t| &t.accent, |t, v| { t.accent = v.clone(); t.border_active = v; }),
-    ("Подсветка наведения (hover_bg)", |t| &t.hover_bg, |t, v| t.hover_bg = v),
-    ("Выделение текста (selection_bg)", |t| &t.selection_bg, |t, v| t.selection_bg = v),
-    ("Цвет inline-кода (code_fg)", |t| &t.code_fg, |t, v| t.code_fg = v),
+    (
+        "Вторичный текст (muted)",
+        |t| &t.muted,
+        |t, v| {
+            t.muted = v.clone();
+            t.tool_color = v;
+        },
+    ),
+    (
+        "Акцент / ссылки (accent)",
+        |t| &t.accent,
+        |t, v| {
+            t.accent = v.clone();
+            t.border_active = v;
+        },
+    ),
+    (
+        "Подсветка наведения (hover_bg)",
+        |t| &t.hover_bg,
+        |t, v| t.hover_bg = v,
+    ),
+    (
+        "Выделение текста (selection_bg)",
+        |t| &t.selection_bg,
+        |t, v| t.selection_bg = v,
+    ),
+    (
+        "Цвет inline-кода (code_fg)",
+        |t| &t.code_fg,
+        |t, v| t.code_fg = v,
+    ),
     ("Фон кода (code_bg)", |t| &t.code_bg, |t, v| t.code_bg = v),
-    ("Индикатор Gemini", |t| &t.gemini_color, |t, v| t.gemini_color = v),
+    (
+        "Индикатор Gemini",
+        |t| &t.gemini_color,
+        |t, v| t.gemini_color = v,
+    ),
     ("Индикатор GPT", |t| &t.gpt_color, |t, v| t.gpt_color = v),
     ("Успех / Safe (ok)", |t| &t.ok_color, |t, v| t.ok_color = v),
-    ("Предупреждение / В работе (warn)", |t| &t.warn_color, |t, v| t.warn_color = v),
+    (
+        "Предупреждение / В работе (warn)",
+        |t| &t.warn_color,
+        |t, v| t.warn_color = v,
+    ),
     ("Ошибка (err)", |t| &t.err_color, |t, v| t.err_color = v),
 ];
 
@@ -115,7 +160,11 @@ impl ThemePickerState {
     pub fn move_up(&mut self) {
         let len = Self::item_count(self.active_tab);
         if len > 0 {
-            self.selected = if self.selected == 0 { len - 1 } else { self.selected - 1 };
+            self.selected = if self.selected == 0 {
+                len - 1
+            } else {
+                self.selected - 1
+            };
         }
     }
 
@@ -138,7 +187,10 @@ impl ThemePickerState {
             return false;
         }
         let raw = self.hex_buf.trim();
-        let candidate = if !raw.starts_with('#') && raw.len() == 6 && raw.chars().all(|c| c.is_ascii_hexdigit()) {
+        let candidate = if !raw.starts_with('#')
+            && raw.len() == 6
+            && raw.chars().all(|c| c.is_ascii_hexdigit())
+        {
             format!("#{raw}")
         } else {
             raw.to_string()
@@ -187,7 +239,11 @@ impl ThemePickerState {
                 let next_idx = match (pos, forward) {
                     (Some(i), true) => (i + 1) % PALETTE_SWATCHES.len(),
                     (Some(i), false) => {
-                        if i == 0 { PALETTE_SWATCHES.len() - 1 } else { i - 1 }
+                        if i == 0 {
+                            PALETTE_SWATCHES.len() - 1
+                        } else {
+                            i - 1
+                        }
                     }
                     (None, true) => 0,
                     (None, false) => PALETTE_SWATCHES.len() - 1,
@@ -288,9 +344,21 @@ pub fn render_theme_picker_modal(f: &mut Frame, state: &ThemePickerState, theme:
     let rows: Vec<Line<'static>> = match state.active_tab {
         ThemePickerTab::Presets => {
             let presets = [
-                ("Midnight Minimal", "Тёмно-синий стиль duo с обтекаемыми полосами", ThemePreset::Midnight),
-                ("Codex", "Графитовый фон, кремовый текст, полосы ввода, статус слева", ThemePreset::Codex),
-                ("AGY", "Угольный фон, разделители ──, синий код без плашек, статус справа", ThemePreset::Agy),
+                (
+                    "Midnight Minimal",
+                    "Тёмно-синий стиль duo с обтекаемыми полосами",
+                    ThemePreset::Midnight,
+                ),
+                (
+                    "Codex",
+                    "Графитовый фон, кремовый текст, полосы ввода, статус слева",
+                    ThemePreset::Codex,
+                ),
+                (
+                    "AGY",
+                    "Угольный фон, разделители ──, синий код без плашек, статус справа",
+                    ThemePreset::Agy,
+                ),
             ];
             presets
                 .iter()
@@ -300,7 +368,9 @@ pub fn render_theme_picker_modal(f: &mut Frame, state: &ThemePickerState, theme:
                     let mark = if theme.preset == *p { "✓ " } else { "  " };
                     let lead = if is_sel { "▸ " } else { "  " };
                     let st = if is_sel {
-                        Style::default().fg(theme.c(&theme.accent)).add_modifier(Modifier::BOLD)
+                        Style::default()
+                            .fg(theme.c(&theme.accent))
+                            .add_modifier(Modifier::BOLD)
                     } else {
                         Style::default().fg(theme.c(&theme.text))
                     };
@@ -332,7 +402,9 @@ pub fn render_theme_picker_modal(f: &mut Frame, state: &ThemePickerState, theme:
                     let val = get(theme);
                     let lead = if is_sel { "▸ " } else { "  " };
                     let name_st = if is_sel {
-                        Style::default().fg(theme.c(&theme.accent)).add_modifier(Modifier::BOLD)
+                        Style::default()
+                            .fg(theme.c(&theme.accent))
+                            .add_modifier(Modifier::BOLD)
                     } else {
                         Style::default().fg(theme.c(&theme.text))
                     };
@@ -350,7 +422,14 @@ pub fn render_theme_picker_modal(f: &mut Frame, state: &ThemePickerState, theme:
                 ("Inline-код (`code`)", theme.inline_code_style.label()),
                 ("Блоки кода (```)", theme.code_block_style.label()),
                 ("Таблицы (| a | b |)", theme.table_style.label()),
-                ("Скруглённые углы", if theme.rounded_borders { "Да" } else { "Прямые" }),
+                (
+                    "Скруглённые углы",
+                    if theme.rounded_borders {
+                        "Да"
+                    } else {
+                        "Прямые"
+                    },
+                ),
             ];
             render_kv_rows(&items, state.selected, theme)
         }
@@ -376,8 +455,14 @@ pub fn render_theme_picker_modal(f: &mut Frame, state: &ThemePickerState, theme:
                     .fg(theme.c(&theme.accent))
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(state.hex_buf.clone(), Style::default().fg(theme.c(&theme.text))),
-            Span::styled("  (Enter — применить, Esc — назад)", Style::default().fg(theme.c(&theme.muted))),
+            Span::styled(
+                state.hex_buf.clone(),
+                Style::default().fg(theme.c(&theme.text)),
+            ),
+            Span::styled(
+                "  (Enter — применить, Esc — назад)",
+                Style::default().fg(theme.c(&theme.muted)),
+            ),
         ])
     } else {
         let hint = if state.active_tab == ThemePickerTab::Colors {

@@ -47,7 +47,10 @@ fn render_remaining_row(
         let reset = format_reset_delta(reset_epoch);
         Line::from(vec![
             Span::styled(format!("  {label:<16}: "), text_style),
-            Span::styled(progress_bar_remaining(rem, bar_width), Style::default().fg(color)),
+            Span::styled(
+                progress_bar_remaining(rem, bar_width),
+                Style::default().fg(color),
+            ),
             Span::styled(
                 format!("  {rem:.0}%"),
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
@@ -89,7 +92,11 @@ pub fn render_usage_modal(
         .borders(Borders::ALL)
         .border_type(border_type)
         .border_style(Style::default().fg(theme.c(&theme.border_active)))
-        .style(Style::default().bg(theme.c(&theme.surface)).fg(theme.c(&theme.text)));
+        .style(
+            Style::default()
+                .bg(theme.c(&theme.surface))
+                .fg(theme.c(&theme.text)),
+        );
 
     let inner = outer.inner(area);
     f.render_widget(outer, area);

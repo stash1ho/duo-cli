@@ -135,9 +135,7 @@ impl ChatListState {
                 e.title.to_lowercase().contains(&q)
                     || e.kind.badge().to_lowercase().contains(&q)
                     || e.id.to_lowercase().contains(&q)
-                    || e.workspaces
-                        .iter()
-                        .any(|w| w.to_lowercase().contains(&q))
+                    || e.workspaces.iter().any(|w| w.to_lowercase().contains(&q))
             })
             .collect()
     }
@@ -188,7 +186,11 @@ pub fn render_chat_list_modal(f: &mut Frame, state: &ChatListState, theme: &Them
         .borders(Borders::ALL)
         .border_type(border_type)
         .border_style(Style::default().fg(theme.c(&theme.border_active)))
-        .style(Style::default().bg(theme.c(&theme.surface)).fg(theme.c(&theme.text)));
+        .style(
+            Style::default()
+                .bg(theme.c(&theme.surface))
+                .fg(theme.c(&theme.text)),
+        );
 
     let inner = outer.inner(area);
     f.render_widget(outer, area);
@@ -226,7 +228,10 @@ pub fn render_chat_list_modal(f: &mut Frame, state: &ChatListState, theme: &Them
     };
 
     let scope_line = Line::from(vec![
-        Span::styled(" Область (Tab): ", Style::default().fg(theme.c(&theme.muted))),
+        Span::styled(
+            " Область (Tab): ",
+            Style::default().fg(theme.c(&theme.muted)),
+        ),
         Span::styled(
             if state.scope == ChatScope::CurrentDir {
                 format!("[Текущая: {}]", truncate_chars(ws_name, 22))
@@ -264,7 +269,10 @@ pub fn render_chat_list_modal(f: &mut Frame, state: &ChatListState, theme: &Them
     };
 
     let filter_line = Line::from(vec![
-        Span::styled(" Модели  (←/→): ", Style::default().fg(theme.c(&theme.muted))),
+        Span::styled(
+            " Модели  (←/→): ",
+            Style::default().fg(theme.c(&theme.muted)),
+        ),
         filter_badge(ChatKindFilter::All, "Все", &theme.accent),
         Span::raw(" "),
         filter_badge(ChatKindFilter::Mix, "MIX", &theme.orch_color),
@@ -277,14 +285,17 @@ pub fn render_chat_list_modal(f: &mut Frame, state: &ChatListState, theme: &Them
     f.render_widget(Paragraph::new(vec![scope_line, filter_line]), chunks[0]);
 
     let filter_box = if state.renaming {
-        Paragraph::new(format!("Новое имя: {}▏  (Enter — сохранить · Esc — отмена)", state.rename_buf))
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(border_type)
-                    .border_style(Style::default().fg(theme.c(&theme.accent))),
-            )
-            .style(Style::default().fg(theme.c(&theme.text)))
+        Paragraph::new(format!(
+            "Новое имя: {}▏  (Enter — сохранить · Esc — отмена)",
+            state.rename_buf
+        ))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_type(border_type)
+                .border_style(Style::default().fg(theme.c(&theme.accent))),
+        )
+        .style(Style::default().fg(theme.c(&theme.text)))
     } else if state.confirm_delete {
         let sel_title = state
             .current_selection()
@@ -345,7 +356,9 @@ pub fn render_chat_list_modal(f: &mut Frame, state: &ChatListState, theme: &Them
                 let mut spans = vec![
                     Span::styled(
                         format!("[{:^3}] ", e.kind.badge()),
-                        Style::default().fg(badge_color).add_modifier(Modifier::BOLD),
+                        Style::default()
+                            .fg(badge_color)
+                            .add_modifier(Modifier::BOLD),
                     ),
                     Span::styled(
                         format!("{}  ", e.updated_at),

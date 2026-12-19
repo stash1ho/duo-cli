@@ -1,0 +1,172 @@
+use super::*;
+pub fn render_app(
+    f: &mut Frame,
+    view: &UiView<'_>,
+    cache: &mut MarkdownRenderCache,
+) -> FeedRenderResult {
+    let root = f.area();
+    let border_type = if view.theme.rounded_borders {
+        BorderType::Rounded
+    } else {
+        BorderType::Plain
+    };
+
+    f.render_widget(
+        Block::default().style(Style::default().bg(view.theme.c(&view.theme.bg))),
+        root,
+    );
+
+    let inner_input_w = root.width.saturating_sub(2).max(4) as usize;
+    let indent_cont = view.theme.input_style == InputBoxStyle::Dividers;
+    let input_layout = layout_input_lines(
+        view.input_lines,
+        inner_input_w,
+        view.bash_mode,
+        view.cursor_row,
+        view.cursor_col,
+        indent_cont,
+    );
+    let max_input_h = (root.height / 3).clamp(4, 12);
+    let overlay_active = view.active_permission.is_some()
+        || view.active_question.is_some()
+        || view.active_plan_confirm.is_some();
+
+    let bottom_box_height = if let Some(ref perm) = view.active_permission {
+        (perm.options.len() as u16 + 5).clamp(6, 12)
+    } else if let Some(ref qv) = view.active_question {
+        let extra = if qv.typing_custom { 2 } else { 1 };
+        (qv.question.options.len() as u16 + 5 + extra).clamp(7, 14)
+    } else if let Some(ref pv) = view.active_plan_confirm {
+        if pv.typing_revision {
+            5
+        } else {
+            7
+        }
+    } else {
+        (input_layout.lines.len() as u16 + 2).clamp(3, max_input_h)
+    };
+
+    let thinking_height = if view.busy_label.is_some() { 1 } else { 0 };
+    let tasks_height = if view.tasks.is_empty() || overlay_active {
+        0
+    } else if view.tasks_expanded && view.theme.tasks_style == TasksStyle::Expanded {
+        (1 + view.tasks.len().min(6)) as u16
+    } else {
+        1
+    };
+    let queue_height = if view.queued_preview.is_some() && !overlay_active {
+        1
+    } else {
+        0
+    };
+    let search_height = if view.search.is_some() && !overlay_active {
+        1
+    } else {
+        0
+    };
+    let attach_height = if view.pending_images.is_empty() || overlay_active {
+        0
+    } else {
+        1
+    };
+    let completion_height = if view.completion.active && !overlay_active {
+        (view.completion.items.len().min(6) as u16) + 2
+    } else {
+        0
+    };
+    let footer_height = 1u16;
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Min(4),
+            Constraint::Length(thinking_height),
+            Constraint::Length(tasks_height),
+            Constraint::Length(queue_height),
+            Constraint::Length(search_height),
+            Constraint::Length(attach_height),
+            Constraint::Length(bottom_box_height),
+            Constraint::Length(completion_height),
+            Constraint::Length(footer_height),
+        ])
+        .split(root);
+
+    let mut feed_res = render_chat_feed(f, chunks[0], view, border_type, cache);
+    if view.busy_label.is_some() {
+        render_pinned_thinking_bar(f, chunks[1], view);
+    }
+    if tasks_height > 0 {
+        render_tasks_panel(f, chunks[2], view);
+    }
+    if let Some((cnt, prev)) = view.queued_preview {
+        if queue_height > 0 {
+            render_queued_prompt_bar(f, chunks[3], cnt, prev, view.theme);
+        }
+    }
+    if let Some(ref sr) = view.search {
+        if search_height > 0 {
+            render_search_bar(f, chunks[4], sr, view.theme);
+        }
+    }
+    if attach_height > 0 {
+        render_pending_images_bar(f, chunks[5], view.pending_images, view.theme);
+    }
+    let modal_open = view.chat_list.open
+        || view.model_picker.open
+        || view.usage_modal.open
+        || view.theme_picker.open
+        || view.settings_modal.open
+        || view.diff_modal.open
+        || view.keys_modal.open;
+    let (cursor_pos, input_render) = if let Some(ref perm) = view.active_permission {
+        render_permission_overlay(f, chunks[6], perm, view.theme, border_type);
+        (None, InputRenderResult::default())
+    } else if let Some(ref qv) = view.active_question {
+        (
+            render_question_overlay(f, chunks[6], qv, view.theme, border_type),
+            InputRenderResult::default(),
+        )
+    } else if let Some(ref pv) = view.active_plan_confirm {
+        (
+            render_plan_confirm_overlay(f, chunks[6], pv, view.theme, border_type),
+            InputRenderResult::default(),
+        )
+    } else if view.search.as_ref().is_some_and(|s| s.typing) {
+        let ir = render_input_box(f, chunks[6], view, &input_layout, border_type);
+        let q_w = (view.search.as_ref().map(|s| s.query.width()).unwrap_or(0) as u16) + 9;
+        let cx = (chunks[4].x + q_w).min(chunks[4].x + chunks[4].width.saturating_sub(1));
+        let cy = chunks[4].y;
+        f.set_cursor_position((cx, cy));
+        (Some((cx, cy)), ir)
+    } else {
+        let ir = render_input_box(f, chunks[6], view, &input_layout, border_type);
+        (ir.cursor_pos, ir)
+    };
+    feed_res.cursor_pos = if modal_open { None } else { cursor_pos };
+    feed_res.area = root;
+    feed_res.input_rect = input_render.inner_rect;
+    feed_res.input_rows = input_render.rows;
+    feed_res.input_row_map = input_render.row_map;
+    if completion_height > 0 {
+        render_completion_box(f, chunks[7], view.completion, view.theme, border_type);
+    }
+    render_status_bar(f, chunks[8], view);
+
+    if view.chat_list.open {
+        render_chat_list_modal(f, view.chat_list, view.theme);
+    } else if view.model_picker.open {
+        render_model_picker_modal(f, view.model_picker, view.theme);
+    } else if view.usage_modal.open {
+        render_usage_modal(f, view.quota, view.usage_modal, view.theme);
+    } else if view.theme_picker.open {
+        render_theme_picker_modal(f, view.theme_picker, view.theme);
+    } else if view.settings_modal.open {
+        render_settings_modal(f, view.settings_modal, view.config, view.theme);
+    } else if view.diff_modal.open {
+        render_diff_modal(f, view.diff_modal, view.theme);
+    } else if view.keys_modal.open {
+        render_keys_modal(f, view.keys_modal, view.config, view.theme);
+    }
+
+    feed_res
+}

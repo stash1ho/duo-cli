@@ -188,7 +188,10 @@ impl SettingsModalState {
                     }
                 }
                 2 => cfg.handoff_enabled = !cfg.handoff_enabled,
-                3 => cfg.handoff_max_messages = cycle_u_list(&[4, 8, 12, 20, 30], cfg.handoff_max_messages, forward),
+                3 => {
+                    cfg.handoff_max_messages =
+                        cycle_u_list(&[4, 8, 12, 20, 30], cfg.handoff_max_messages, forward)
+                }
                 _ => {}
             },
             SettingsTab::Interface => match self.selected {
@@ -213,15 +216,27 @@ impl SettingsModalState {
                 _ => {}
             },
             SettingsTab::System => match self.selected {
-                2 => cfg.notify_on_long_turn_secs = cycle_u64_list(&[0, 10, 20, 30, 60], cfg.notify_on_long_turn_secs, forward),
+                2 => {
+                    cfg.notify_on_long_turn_secs =
+                        cycle_u64_list(&[0, 10, 20, 30, 60], cfg.notify_on_long_turn_secs, forward)
+                }
                 3 => cfg.notify_on_prompt_overlay = !cfg.notify_on_prompt_overlay,
-                4 => cfg.bash_max_output_kb = cycle_u_list(&[32, 64, 128, 256, 512], cfg.bash_max_output_kb, forward),
+                4 => {
+                    cfg.bash_max_output_kb =
+                        cycle_u_list(&[32, 64, 128, 256, 512], cfg.bash_max_output_kb, forward)
+                }
                 5 => {
                     const SHELLS: &[&str] = &["bash", "sh", "zsh", "$SHELL"];
                     let pos = SHELLS.iter().position(|s| *s == cfg.bash_shell);
                     let next = match (pos, forward) {
                         (Some(i), true) => (i + 1) % SHELLS.len(),
-                        (Some(i), false) => if i == 0 { SHELLS.len() - 1 } else { i - 1 },
+                        (Some(i), false) => {
+                            if i == 0 {
+                                SHELLS.len() - 1
+                            } else {
+                                i - 1
+                            }
+                        }
                         (None, true) => 0,
                         (None, false) => SHELLS.len() - 1,
                     };
@@ -274,7 +289,13 @@ fn cycle_u_list(choices: &[usize], current: usize, forward: bool) -> usize {
     let pos = choices.iter().position(|&v| v == current);
     let next = match (pos, forward) {
         (Some(i), true) => (i + 1) % choices.len(),
-        (Some(i), false) => if i == 0 { choices.len() - 1 } else { i - 1 },
+        (Some(i), false) => {
+            if i == 0 {
+                choices.len() - 1
+            } else {
+                i - 1
+            }
+        }
         (None, true) => 0,
         (None, false) => choices.len() - 1,
     };
@@ -285,7 +306,13 @@ fn cycle_u64_list(choices: &[u64], current: u64, forward: bool) -> u64 {
     let pos = choices.iter().position(|&v| v == current);
     let next = match (pos, forward) {
         (Some(i), true) => (i + 1) % choices.len(),
-        (Some(i), false) => if i == 0 { choices.len() - 1 } else { i - 1 },
+        (Some(i), false) => {
+            if i == 0 {
+                choices.len() - 1
+            } else {
+                i - 1
+            }
+        }
         (None, true) => 0,
         (None, false) => choices.len() - 1,
     };
@@ -293,11 +320,19 @@ fn cycle_u64_list(choices: &[u64], current: u64, forward: bool) -> u64 {
 }
 
 fn bool_str(v: bool) -> &'static str {
-    if v { "Да" } else { "Нет" }
+    if v {
+        "Да"
+    } else {
+        "Нет"
+    }
 }
 
 fn on_off_str(v: bool) -> &'static str {
-    if v { "Вкл" } else { "Выкл" }
+    if v {
+        "Вкл"
+    } else {
+        "Выкл"
+    }
 }
 
 pub fn render_settings_modal(
@@ -367,11 +402,14 @@ pub fn render_settings_modal(
     );
 
     let startup_mode_str = if cfg.remember_last_mode {
-        format!("Последний ({})", match cfg.last_used_mode {
-            ChatMode::Gemini => "Gemini",
-            ChatMode::Gpt => "GPT",
-            ChatMode::Orch => "Orch",
-        })
+        format!(
+            "Последний ({})",
+            match cfg.last_used_mode {
+                ChatMode::Gemini => "Gemini",
+                ChatMode::Gpt => "GPT",
+                ChatMode::Orch => "Orch",
+            }
+        )
     } else {
         match cfg.default_mode {
             ChatMode::Gemini => "Gemini".to_string(),
@@ -385,14 +423,38 @@ pub fn render_settings_modal(
             let items: [(&str, String); 10] = [
                 ("При запуске duo", cfg.startup_action.label().to_string()),
                 ("Режим при запуске", startup_mode_str),
-                ("Режим при новом чате (^N)", cfg.new_chat_mode.label().to_string()),
-                ("Безопасность по умолчанию", cfg.default_safety_mode.label().to_string()),
-                ("Сбрасывать защиту при ^N", bool_str(cfg.reset_safety_on_new_chat).to_string()),
-                ("Направление оркестратора", cfg.default_orch_direction.label().to_string()),
-                ("Область /chats по умолчанию", cfg.default_chat_scope.label().to_string()),
-                ("Фильтр /chats по умолчанию", cfg.default_chat_filter.label().to_string()),
-                ("Сохранять историю ввода ↑/↓", bool_str(cfg.persist_input_history).to_string()),
-                ("Отправка во время ответа", cfg.busy_send_mode.label().to_string()),
+                (
+                    "Режим при новом чате (^N)",
+                    cfg.new_chat_mode.label().to_string(),
+                ),
+                (
+                    "Безопасность по умолчанию",
+                    cfg.default_safety_mode.label().to_string(),
+                ),
+                (
+                    "Сбрасывать защиту при ^N",
+                    bool_str(cfg.reset_safety_on_new_chat).to_string(),
+                ),
+                (
+                    "Направление оркестратора",
+                    cfg.default_orch_direction.label().to_string(),
+                ),
+                (
+                    "Область /chats по умолчанию",
+                    cfg.default_chat_scope.label().to_string(),
+                ),
+                (
+                    "Фильтр /chats по умолчанию",
+                    cfg.default_chat_filter.label().to_string(),
+                ),
+                (
+                    "Сохранять историю ввода ↑/↓",
+                    bool_str(cfg.persist_input_history).to_string(),
+                ),
+                (
+                    "Отправка во время ответа",
+                    cfg.busy_send_mode.label().to_string(),
+                ),
             ];
             render_kv_rows(&items, state.selected, theme)
         }
@@ -405,9 +467,15 @@ pub fn render_settings_modal(
                 truncate_chars(&cfg.codex_model, 14)
             );
             let items: [(&str, String); 5] = [
-                ("Подтверждение плана", bool_str(cfg.confirm_orch_plan).to_string()),
+                (
+                    "Подтверждение плана",
+                    bool_str(cfg.confirm_orch_plan).to_string(),
+                ),
                 ("Максимум итераций", iter_str),
-                ("Передача контекста (handoff)", on_off_str(cfg.handoff_enabled).to_string()),
+                (
+                    "Передача контекста (handoff)",
+                    on_off_str(cfg.handoff_enabled).to_string(),
+                ),
                 ("Лимит сообщений handoff", handoff_n),
                 ("Модели по умолчанию", model_summary),
             ];
@@ -417,36 +485,84 @@ pub fn render_settings_modal(
             let items: [(&str, String); 9] = [
                 (
                     "Инструменты при открытии",
-                    if cfg.default_show_tool_details { "Развёрнуты" } else { "Свёрнуты" }.to_string(),
+                    if cfg.default_show_tool_details {
+                        "Развёрнуты"
+                    } else {
+                        "Свёрнуты"
+                    }
+                    .to_string(),
                 ),
-                ("Панель шагов (tasks)", cfg.tasks_behavior.label().to_string()),
-                ("Плавная прокрутка чата", on_off_str(cfg.smooth_scroll).to_string()),
-                ("Прокрутка колёсиком", format!("{} стр.", cfg.scroll_lines_per_tick)),
+                (
+                    "Панель шагов (tasks)",
+                    cfg.tasks_behavior.label().to_string(),
+                ),
+                (
+                    "Плавная прокрутка чата",
+                    on_off_str(cfg.smooth_scroll).to_string(),
+                ),
+                (
+                    "Прокрутка колёсиком",
+                    format!("{} стр.", cfg.scroll_lines_per_tick),
+                ),
                 (
                     "Статистика под ответом",
-                    if cfg.show_response_stats { "Показать" } else { "Скрыть" }.to_string(),
+                    if cfg.show_response_stats {
+                        "Показать"
+                    } else {
+                        "Скрыть"
+                    }
+                    .to_string(),
                 ),
                 ("Открытие ссылок", cfg.link_click_mode.label().to_string()),
-                ("Автокопирование выделения", on_off_str(cfg.auto_copy_selection).to_string()),
-                ("Профиль хоткеев", cfg.keymap_profile.short_label().to_string()),
-                ("Оформление и тема", format!("{}  [Enter → /theme]", theme.name)),
+                (
+                    "Автокопирование выделения",
+                    on_off_str(cfg.auto_copy_selection).to_string(),
+                ),
+                (
+                    "Профиль хоткеев",
+                    cfg.keymap_profile.short_label().to_string(),
+                ),
+                (
+                    "Оформление и тема",
+                    format!("{}  [Enter → /theme]", theme.name),
+                ),
             ];
             render_kv_rows(&items, state.selected, theme)
         }
         SettingsTab::System => {
-            let agy_badge = if AppConfig::binary_exists(&cfg.agy_bin) { "✓" } else { "✗" };
-            let codex_badge = if AppConfig::binary_exists(&cfg.codex_bin) { "✓" } else { "✗" };
+            let agy_badge = if AppConfig::binary_exists(&cfg.agy_bin) {
+                "✓"
+            } else {
+                "✗"
+            };
+            let codex_badge = if AppConfig::binary_exists(&cfg.codex_bin) {
+                "✓"
+            } else {
+                "✗"
+            };
             let notify_str = if cfg.notify_on_long_turn_secs == 0 {
                 "Выкл".to_string()
             } else {
                 format!("> {} с", cfg.notify_on_long_turn_secs)
             };
             let items: [(&str, String); 6] = [
-                ("Путь к agy", format!("[{agy_badge}] {}", truncate_chars(&cfg.agy_bin, 26))),
-                ("Путь к codex", format!("[{codex_badge}] {}", truncate_chars(&cfg.codex_bin, 26))),
+                (
+                    "Путь к agy",
+                    format!("[{agy_badge}] {}", truncate_chars(&cfg.agy_bin, 26)),
+                ),
+                (
+                    "Путь к codex",
+                    format!("[{codex_badge}] {}", truncate_chars(&cfg.codex_bin, 26)),
+                ),
                 ("Уведомление долгого ответа", notify_str),
-                ("Сигнал при запросе ввода", on_off_str(cfg.notify_on_prompt_overlay).to_string()),
-                ("Лимит вывода ! bash", format!("{} КБ", cfg.bash_max_output_kb)),
+                (
+                    "Сигнал при запросе ввода",
+                    on_off_str(cfg.notify_on_prompt_overlay).to_string(),
+                ),
+                (
+                    "Лимит вывода ! bash",
+                    format!("{} КБ", cfg.bash_max_output_kb),
+                ),
                 ("Оболочка ! bash (shell)", cfg.bash_shell.clone()),
             ];
             render_kv_rows(&items, state.selected, theme)
@@ -505,11 +621,7 @@ pub fn render_settings_modal(
     );
 }
 
-fn render_kv_rows(
-    items: &[(&str, String)],
-    selected: usize,
-    theme: &Theme,
-) -> Vec<Line<'static>> {
+fn render_kv_rows(items: &[(&str, String)], selected: usize, theme: &Theme) -> Vec<Line<'static>> {
     items
         .iter()
         .enumerate()

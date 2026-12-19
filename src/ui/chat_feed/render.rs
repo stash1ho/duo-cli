@@ -1,0 +1,161 @@
+use super::*;
+pub(in crate::ui) fn render_chat_feed(
+    f: &mut Frame,
+    area: Rect,
+    view: &UiView<'_>,
+    border_type: BorderType,
+    cache: &mut MarkdownRenderCache,
+) -> FeedRenderResult {
+    let t = view.theme;
+    let inner = Rect::new(
+        area.x.saturating_add(1),
+        area.y,
+        area.width.saturating_sub(2),
+        area.height,
+    );
+    if inner.width < 6 || inner.height == 0 {
+        return FeedRenderResult::default();
+    }
+
+    let content_width = (inner.width as usize).max(12);
+
+    let FeedLines {
+        lines,
+        line_meta,
+        all_links,
+        all_copy_blocks,
+        dot_anchors,
+        ..
+    } = FeedLines::build(view, content_width, cache);
+    let search_matches = search::search_matches(view, &lines);
+    let total_lines = lines.len();
+    let visible_h = inner.height as usize;
+    let (max_scroll, top_offset, lines_below) =
+        scrolling::resolve_feed_scroll(total_lines, visible_h, view.scroll_anchor_top);
+    let visible_end = (top_offset + visible_h).min(total_lines);
+
+    let visible_slice = lines[top_offset..visible_end].to_vec();
+    f.render_widget(Paragraph::new(visible_slice), inner);
+
+    let feed_rows = selection::capture_rows(f, inner, &line_meta, top_offset);
+    search::highlight(f, view, inner, top_offset, &feed_rows);
+    let scroll_bottom_bar = scrolling::bottom_bar(f, inner, lines_below, t);
+    // Hover tooltip strictly over the assistant dot `•`
+    let modal_open = view.chat_list.open
+        || view.model_picker.open
+        || view.usage_modal.open
+        || view.theme_picker.open
+        || view.settings_modal.open
+        || view.diff_modal.open
+        || view.keys_modal.open;
+    let no_modal = !modal_open
+        && view.active_permission.is_none()
+        && view.active_question.is_none()
+        && view.active_plan_confirm.is_none();
+    let mut tooltip_rect: Option<Rect> = None;
+    if no_modal {
+        if let Some((mx, my)) = view.mouse_pos {
+            if my >= inner.y
+                && my < inner.y + inner.height
+                && mx >= inner.x
+                && mx <= inner.x.saturating_add(1)
+            {
+                if let Some(anchor) = dot_anchors.iter().find(|a| {
+                    a.line_idx >= top_offset
+                        && a.line_idx < visible_end
+                        && inner.y + (a.line_idx - top_offset) as u16 == my
+                }) {
+                    tooltip_rect = render_dot_tooltip(f, inner, anchor, my, t, border_type);
+                }
+            }
+        }
+    }
+
+    let (screen_links, screen_copy_blocks) = links::Viewport {
+        inner,
+        top_offset,
+        visible_end,
+        modal_open,
+        scroll_bottom_bar,
+        tooltip_rect,
+    }
+    .project(all_links, all_copy_blocks);
+    // Visually highlight active mouse text selection.
+    if !modal_open {
+        if let Some((a, b)) = view.feed_selection {
+            highlight_mouse_rect_selection(f.buffer_mut(), inner, a, b, t.c(&t.selection_bg));
+        }
+    }
+
+    links::hover(f, view, modal_open, &screen_links, &screen_copy_blocks);
+    let osc8_runs = links::capture_osc8(f, &screen_links);
+    FeedRenderResult {
+        max_scroll,
+        links: screen_links,
+        copy_blocks: screen_copy_blocks,
+        scroll_bottom_bar,
+        osc8_runs,
+        cursor_pos: None,
+        area: Rect::default(),
+        feed_rect: inner,
+        feed_rows,
+        input_rect: Rect::default(),
+        input_rows: Vec::new(),
+        input_row_map: Vec::new(),
+        search_matches,
+    }
+}
+
+fn render_dot_tooltip(
+    f: &mut Frame,
+    inner: Rect,
+    anchor: &DotAnchor,
+    screen_y: u16,
+    theme: &Theme,
+    border_type: BorderType,
+) -> Option<Rect> {
+    if inner.width < 12 || inner.height < 4 {
+        return None;
+    }
+    let dot_color = match anchor.agent {
+        AgentKind::Gemini => theme.c(&theme.gemini_color),
+        AgentKind::Gpt => theme.c(&theme.gpt_color),
+    };
+    let model_name = anchor.model.as_deref().unwrap_or("default");
+    let title_str = format!(" • {} · {} ", anchor.agent.label(), model_name);
+    let mut meta_str = format!(" {} ", anchor.time_str);
+    if let Some(secs) = anchor.response_secs {
+        meta_str.push_str(&format!("· {secs:.1}s "));
+    }
+    if let Some(tps) = anchor.tokens_per_sec {
+        meta_str.push_str(&format!("· {tps:.1} tok/s "));
+    }
+
+    let content_w = title_str.width().max(meta_str.width()) as u16 + 2;
+    let avail_w = inner.width.saturating_sub(3);
+    let box_w = content_w.min(avail_w).max(10).min(inner.width);
+    let box_h = 4u16.min(inner.height);
+    let x = (inner.x + 3).min(inner.x + inner.width.saturating_sub(box_w));
+    let y = screen_y.min(inner.y + inner.height.saturating_sub(box_h));
+    let rect = Rect::new(x, y, box_w, box_h);
+
+    f.render_widget(Clear, rect);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(border_type)
+        .border_style(Style::default().fg(dot_color))
+        .style(Style::default().bg(theme.c(&theme.surface)));
+
+    let lines = vec![
+        Line::from(Span::styled(
+            truncate_chars(title_str.trim(), box_w.saturating_sub(2) as usize),
+            Style::default().fg(dot_color).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled(
+            truncate_chars(meta_str.trim(), box_w.saturating_sub(2) as usize),
+            Style::default().fg(theme.c(&theme.muted)),
+        )),
+    ];
+    f.render_widget(Paragraph::new(lines).block(block), rect);
+    Some(rect)
+}

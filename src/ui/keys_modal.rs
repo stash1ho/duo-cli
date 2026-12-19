@@ -139,7 +139,10 @@ impl KeysModalState {
             .get(*action_id)
             .map(String::as_str)
             .unwrap_or("По умолчанию");
-        let pos = CUSTOM_KEY_CHOICES.iter().position(|c| *c == cur).unwrap_or(0);
+        let pos = CUSTOM_KEY_CHOICES
+            .iter()
+            .position(|c| *c == cur)
+            .unwrap_or(0);
         let next = if forward {
             (pos + 1) % CUSTOM_KEY_CHOICES.len()
         } else if pos == 0 {
@@ -150,23 +153,34 @@ impl KeysModalState {
         if next == 0 {
             cfg.custom_keybinds.remove(*action_id);
         } else {
-            cfg.custom_keybinds
-                .insert((*action_id).to_string(), CUSTOM_KEY_CHOICES[next].to_string());
+            cfg.custom_keybinds.insert(
+                (*action_id).to_string(),
+                CUSTOM_KEY_CHOICES[next].to_string(),
+            );
         }
     }
 }
 
 pub fn parse_key_combo(combo: &str) -> Option<(KeyModifiers, KeyCode)> {
     let trimmed = combo.trim();
-    if let Some(rest) = trimmed.strip_prefix("Ctrl+").or_else(|| trimmed.strip_prefix("ctrl+")) {
+    if let Some(rest) = trimmed
+        .strip_prefix("Ctrl+")
+        .or_else(|| trimmed.strip_prefix("ctrl+"))
+    {
         let ch = rest.chars().next()?.to_ascii_lowercase();
         return Some((KeyModifiers::CONTROL, KeyCode::Char(ch)));
     }
-    if let Some(rest) = trimmed.strip_prefix("Alt+").or_else(|| trimmed.strip_prefix("alt+")) {
+    if let Some(rest) = trimmed
+        .strip_prefix("Alt+")
+        .or_else(|| trimmed.strip_prefix("alt+"))
+    {
         let ch = rest.chars().next()?.to_ascii_lowercase();
         return Some((KeyModifiers::ALT, KeyCode::Char(ch)));
     }
-    if let Some(num) = trimmed.strip_prefix('F').or_else(|| trimmed.strip_prefix('f')) {
+    if let Some(num) = trimmed
+        .strip_prefix('F')
+        .or_else(|| trimmed.strip_prefix('f'))
+    {
         if let Ok(n) = num.parse::<u8>() {
             return Some((KeyModifiers::NONE, KeyCode::F(n)));
         }
@@ -174,7 +188,10 @@ pub fn parse_key_combo(combo: &str) -> Option<(KeyModifiers, KeyCode)> {
     None
 }
 
-pub fn match_custom_action(key: KeyEvent, custom: &HashMap<String, String>) -> Option<&'static str> {
+pub fn match_custom_action(
+    key: KeyEvent,
+    custom: &HashMap<String, String>,
+) -> Option<&'static str> {
     if custom.is_empty() {
         return None;
     }
@@ -199,12 +216,7 @@ pub fn match_custom_action(key: KeyEvent, custom: &HashMap<String, String>) -> O
     None
 }
 
-pub fn render_keys_modal(
-    f: &mut Frame,
-    state: &KeysModalState,
-    cfg: &AppConfig,
-    theme: &Theme,
-) {
+pub fn render_keys_modal(f: &mut Frame, state: &KeysModalState, cfg: &AppConfig, theme: &Theme) {
     let area = centered_rect(82, 78, f.area());
     f.render_widget(Clear, area);
 
@@ -269,7 +281,10 @@ pub fn render_keys_modal(
         KeysTab::Shortcuts => {
             let items: &[(&str, &str)] = &[
                 ("Shift+Tab", "Переключить режим (Gemini / GPT / Orch)"),
-                ("Ctrl+O", "Направление оркестратора (Gemini→GPT / GPT→Gemini)"),
+                (
+                    "Ctrl+O",
+                    "Направление оркестратора (Gemini→GPT / GPT→Gemini)",
+                ),
                 ("Ctrl+S", "Режим защиты (Plan / Safe / Auto)"),
                 ("Ctrl+P / F2", "Выбор моделей и уровня effort (/model)"),
                 ("Ctrl+H / Ctrl+R", "Список чатов и управление ими (/chats)"),
@@ -281,13 +296,28 @@ pub fn render_keys_modal(
                 ("F4", "Открыть настройки duo (/settings)"),
                 ("F1 / ?", "Открыть эту справку (/keys)"),
                 ("Ctrl+Shift+C / ЛКМ", "Выделить мышью и скопировать текст"),
-                ("Ctrl+Shift+V / Ctrl+V", "Вставить текст или изображение из буфера"),
-                ("Ctrl+Click по блоку", "Скопировать блок кода или bash в буфер"),
+                (
+                    "Ctrl+Shift+V / Ctrl+V",
+                    "Вставить текст или изображение из буфера",
+                ),
+                (
+                    "Ctrl+Click по блоку",
+                    "Скопировать блок кода или bash в буфер",
+                ),
                 ("Ctrl+Y", "Скопировать последний ответ ассистента"),
-                ("\\ + Enter / Shift+Enter", "Перенос строки без отправки запроса"),
+                (
+                    "\\ + Enter / Shift+Enter",
+                    "Перенос строки без отправки запроса",
+                ),
                 ("Alt+↑", "Вернуть запрос из очереди обратно в ввод"),
-                ("Alt+I", "Переключить режим отправки: Send Immediately / Queue"),
-                ("PageUp / PageDown", "Прокрутка ленты на страницу вверх/вниз"),
+                (
+                    "Alt+I",
+                    "Переключить режим отправки: Send Immediately / Queue",
+                ),
+                (
+                    "PageUp / PageDown",
+                    "Прокрутка ленты на страницу вверх/вниз",
+                ),
                 ("Esc", "Остановить агента / сбросить выделение / вниз"),
                 ("Ctrl+Q", "Выйти из duo"),
             ];
@@ -312,13 +342,22 @@ pub fn render_keys_modal(
         KeysTab::Commands => {
             let cmds: &[(&str, &str)] = &[
                 ("/find <текст>", "Поиск по сообщениям текущего чата"),
-                ("/chats", "История чатов (F2: имя, Ctrl+P: pin, Del: удалить)"),
+                (
+                    "/chats",
+                    "История чатов (F2: имя, Ctrl+P: pin, Del: удалить)",
+                ),
                 ("/export [путь.md]", "Экспорт переписки в Markdown"),
                 ("/fork [название]", "Создать ответвление текущего чата"),
                 ("/diff", "Просмотр diff изменений текущей сессии и git"),
-                ("/project-config", "Создать/перезагрузить .duo.toml в папке проекта"),
+                (
+                    "/project-config",
+                    "Создать/перезагрузить .duo.toml в папке проекта",
+                ),
                 ("/settings", "Настройки запуска, режимов и поведения (F4)"),
-                ("/send-mode [queue|imm]", "Режим отправки во время ответа (Queue / Send Immediately)"),
+                (
+                    "/send-mode [queue|imm]",
+                    "Режим отправки во время ответа (Queue / Send Immediately)",
+                ),
                 ("/theme", "Настройка цветов, блоков Markdown и раскладки UI"),
                 ("/model", "Выбор моделей Gemini / GPT и effort"),
                 ("/usage", "Лимиты 5h/7d для Codex и Antigravity"),
@@ -382,7 +421,10 @@ pub fn render_keys_modal(
                 rows.push(Line::from(vec![
                     Span::styled(format!(" {lead}"), st),
                     Span::styled(format!("{:<26}", label), st),
-                    Span::styled(format!("‹ {val} ›"), Style::default().fg(theme.c(&theme.text))),
+                    Span::styled(
+                        format!("‹ {val} ›"),
+                        Style::default().fg(theme.c(&theme.text)),
+                    ),
                 ]));
             }
             f.render_widget(Paragraph::new(rows), chunks[1]);
@@ -429,7 +471,10 @@ mod tests {
             parse_key_combo("Ctrl+F"),
             Some((KeyModifiers::CONTROL, KeyCode::Char('f')))
         );
-        assert_eq!(parse_key_combo("F5"), Some((KeyModifiers::NONE, KeyCode::F(5))));
+        assert_eq!(
+            parse_key_combo("F5"),
+            Some((KeyModifiers::NONE, KeyCode::F(5)))
+        );
         assert_eq!(
             parse_key_combo("Alt+S"),
             Some((KeyModifiers::ALT, KeyCode::Char('s')))
@@ -443,7 +488,10 @@ mod tests {
             Some("search")
         );
         assert_eq!(
-            match_custom_action(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL), &custom),
+            match_custom_action(
+                KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL),
+                &custom
+            ),
             Some("diff")
         );
     }

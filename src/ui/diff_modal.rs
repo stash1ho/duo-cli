@@ -47,7 +47,8 @@ impl DiffModalState {
     }
 
     pub fn current_entry(&self) -> Option<&DiffEntry> {
-        self.entries.get(self.selected.min(self.entries.len().saturating_sub(1)))
+        self.entries
+            .get(self.selected.min(self.entries.len().saturating_sub(1)))
     }
 }
 
@@ -101,11 +102,7 @@ pub fn render_diff_modal(f: &mut Frame, state: &DiffModalState, theme: &Theme) {
             Style::default().fg(theme.c(&theme.muted)),
         )];
         for (i, e) in state.entries.iter().enumerate() {
-            let short = e
-                .title
-                .split_whitespace()
-                .last()
-                .unwrap_or(&e.title);
+            let short = e.title.split_whitespace().last().unwrap_or(&e.title);
             let active = i == state.selected;
             let st = if active {
                 Style::default()
@@ -140,28 +137,37 @@ pub fn render_diff_modal(f: &mut Frame, state: &DiffModalState, theme: &Theme) {
             .diff
             .lines()
             .map(|raw| {
-                let st = if raw.starts_with("+++") || raw.starts_with("---") || raw.starts_with("diff ") {
-                    Style::default()
-                        .fg(theme.c(&theme.muted))
-                        .add_modifier(Modifier::BOLD)
-                } else if raw.starts_with("@@") {
-                    Style::default()
-                        .fg(theme.c(&theme.accent))
-                        .add_modifier(Modifier::BOLD)
-                } else if raw.starts_with('+') {
-                    Style::default().fg(theme.c(&theme.ok_color))
-                } else if raw.starts_with('-') {
-                    Style::default().fg(theme.c(&theme.err_color))
-                } else {
-                    Style::default().fg(theme.c(&theme.text))
-                };
-                Line::from(Span::styled(format!(" {}", truncate_chars(raw, body_w)), st))
+                let st =
+                    if raw.starts_with("+++") || raw.starts_with("---") || raw.starts_with("diff ")
+                    {
+                        Style::default()
+                            .fg(theme.c(&theme.muted))
+                            .add_modifier(Modifier::BOLD)
+                    } else if raw.starts_with("@@") {
+                        Style::default()
+                            .fg(theme.c(&theme.accent))
+                            .add_modifier(Modifier::BOLD)
+                    } else if raw.starts_with('+') {
+                        Style::default().fg(theme.c(&theme.ok_color))
+                    } else if raw.starts_with('-') {
+                        Style::default().fg(theme.c(&theme.err_color))
+                    } else {
+                        Style::default().fg(theme.c(&theme.text))
+                    };
+                Line::from(Span::styled(
+                    format!(" {}", truncate_chars(raw, body_w)),
+                    st,
+                ))
             })
             .collect();
 
         let max_scroll = all_lines.len().saturating_sub(visible_h);
         let top = state.scroll.min(max_scroll);
-        let slice = all_lines.into_iter().skip(top).take(visible_h).collect::<Vec<_>>();
+        let slice = all_lines
+            .into_iter()
+            .skip(top)
+            .take(visible_h)
+            .collect::<Vec<_>>();
         f.render_widget(Paragraph::new(slice), chunks[1]);
     } else {
         f.render_widget(

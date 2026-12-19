@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn line_text(line: &Line<'_>) -> String {
