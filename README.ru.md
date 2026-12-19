@@ -9,7 +9,7 @@
 [![CI](https://github.com/stash1ho/duo-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/stash1ho/duo-cli/actions/workflows/ci.yml)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)
 ![Ratatui](https://img.shields.io/badge/TUI-Ratatui%200.29-1f6feb)
-![Tests](https://img.shields.io/badge/tests-97%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-113%20passing-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [Возможности](#ключевые-возможности) · [Быстрый старт](#быстрый-старт) · [Архитектура](#архитектура) · [Управление](#управление) · [Конфигурация](#конфигурация) · [Тесты](#тестирование-и-ci)
@@ -67,30 +67,39 @@ cargo install --path .
 
 ## Архитектура
 
+[Карта модулей и жизненный цикл сообщения](ARCHITECTURE.md)
+
 ```mermaid
 flowchart TB
-  TUI["TUI (Ratatui + Crossterm)"] <-->|"события и состояние"| Core["App & Orchestrator"]
-  Core --> Agy["backend/agy.rs (Gemini CLI)"]
-  Core --> Codex["backend/codex.rs (Codex CLI)"]
-  Core --> Bash["backend/bash.rs (Shell runner)"]
-  Agy --> San["sanitize.rs & store.rs"]
-  Codex --> San
-  San --> Store["Единая история: [AGY] / [GPT] / [MIX]"]
+  Main["main.rs"] --> App["app/"]
+  App --> UI["ui/"]
+  UI --> Markdown["ui/markdown/"]
+  Markdown --> San["sanitize/"]
+  App --> Platform["platform/"]
+  App --> Store["store/"]
+  App --> Orchestrator["orchestrator/"]
+  Orchestrator --> Backend["backend/mod.rs"]
+  App --> Backend
+  Backend --> Agy["backend/agy/ (Gemini CLI)"]
+  Backend --> Codex["backend/codex/ (Codex CLI)"]
+  App --> Bash["backend/bash.rs"]
 ```
 
 | Модуль | Назначение |
 | --- | --- |
-| `src/main.rs` | Разбор CLI-флагов, терминальный цикл и инициализация Tokio |
-| `src/app.rs` | Состояние приложения, обработка ввода и диспетчеризация команд |
-| `src/orchestrator.rs` | Двусторонний цикл `План → Исполнение → Ревью` и сборка `<handoff_context>` |
-| `src/backend/agy.rs` | Запуск, стриминг и парсинг ответов Gemini (`agy`) |
-| `src/backend/codex.rs` | Запуск, парсинг JSON-стрима и событий Codex (`codex`) |
-| `src/backend/bash.rs` | Выполнение встроенных команд `! bash` с лимитами вывода |
-| `src/store.rs` | Чтение/нормализация локальных чатов `agy`/`codex` и сохранение `[MIX]` |
-| `src/sanitize.rs` | Потоковая очистка служебных тегов, скрытых рассуждений и цитат |
-| `src/quota.rs` | Чтение 5h/7d квот Codex и статистики AGY |
-| `src/config.rs`, `src/theme.rs` | Загрузка `config.toml`, проектного `.duo.toml` и тем `theme.toml` |
-| `src/ui/` | Markdown/ссылки, список чатов, diff-вьюер, пикеры моделей/тем и модальные окна |
+| [`src/main.rs`](src/main.rs) | Разбор CLI-флагов, инициализация Tokio и запуск приложения |
+| [`src/app/`](src/app/) | Состояние приложения, обработка ввода и диспетчеризация команд |
+| [`src/orchestrator/`](src/orchestrator/) | Двусторонний цикл `План → Исполнение → Ревью` |
+| [`src/platform/`](src/platform/) | Терминал, буфер обмена, ссылки и OSC 8 |
+| [`src/backend/mod.rs`](src/backend/mod.rs) | Выбор адаптера и сборка `<handoff_context>` |
+| [`src/backend/agy/`](src/backend/agy/) | Запуск, стриминг и парсинг ответов Gemini (`agy`) |
+| [`src/backend/codex/`](src/backend/codex/) | Запуск, парсинг JSON-стрима и событий Codex (`codex`) |
+| [`src/backend/bash.rs`](src/backend/bash.rs) | Выполнение встроенных команд `! bash` с лимитами вывода |
+| [`src/store/`](src/store/) | Чтение/нормализация локальных чатов `agy`/`codex` и сохранение `[MIX]` |
+| [`src/sanitize/`](src/sanitize/) | Потоковая очистка служебных тегов, скрытых рассуждений и цитат |
+| [`src/quota.rs`](src/quota.rs) | Чтение 5h/7d квот Codex и статистики AGY |
+| [`src/config.rs`](src/config.rs), [`src/config/`](src/config/), [`src/theme.rs`](src/theme.rs) | Загрузка `config.toml`, проектного `.duo.toml` и тем `theme.toml` |
+| [`src/ui/`](src/ui/) | Markdown/ссылки, список чатов, diff-вьюер, пикеры моделей/тем и модальные окна |
 
 ## Управление
 
@@ -145,7 +154,7 @@ flowchart TB
 cargo test --all-targets
 ```
 
-- **97 unit-тестов** покрывают очистку вывода (`sanitize.rs`), парсинг сессий (`store.rs`), рендеринг markdown/ссылок (`ui/markdown.rs`), фильтрацию списка чатов (`ui/chat_list.rs`), выбор моделей (`ui/model_picker.rs`) и логику оркестратора.
+- **113 тестов на Unix** покрывают очистку вывода (`sanitize/`), парсинг сессий (`store/`), рендеринг markdown/ссылок (`ui/markdown/`), фильтрацию списка чатов (`ui/chat_list.rs`), выбор моделей (`ui/model_picker/`), кадры Ratatui, обмен с локальными имитаторами CLI и полный цикл оркестрации.
 - **GitHub Actions CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) запускает `cargo check --all-targets`, `cargo test --all-targets` и `cargo clippy --all-targets` на каждый push в `main` и pull request.
 
 ## Лицензия

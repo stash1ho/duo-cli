@@ -9,7 +9,7 @@
 [![CI](https://github.com/stash1ho/duo-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/stash1ho/duo-cli/actions/workflows/ci.yml)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)
 ![Ratatui](https://img.shields.io/badge/TUI-Ratatui%200.29-1f6feb)
-![Tests](https://img.shields.io/badge/tests-97%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-113%20passing-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [Features](#key-features) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Controls](#controls) · [Configuration](#configuration) · [Testing](#testing--ci)
@@ -67,30 +67,39 @@ cargo install --path .
 
 ## Architecture
 
+[Module map and message lifecycle](ARCHITECTURE.md)
+
 ```mermaid
 flowchart TB
-  TUI["TUI Layer (Ratatui + Crossterm)"] <-->|"events & state"| Core["App & Orchestrator"]
-  Core --> Agy["backend/agy.rs (Gemini CLI)"]
-  Core --> Codex["backend/codex.rs (Codex CLI)"]
-  Core --> Bash["backend/bash.rs (Shell runner)"]
-  Agy --> San["sanitize.rs & store.rs"]
-  Codex --> San
-  San --> Store["Unified History: [AGY] / [GPT] / [MIX]"]
+  Main["main.rs"] --> App["app/"]
+  App --> UI["ui/"]
+  UI --> Markdown["ui/markdown/"]
+  Markdown --> San["sanitize/"]
+  App --> Platform["platform/"]
+  App --> Store["store/"]
+  App --> Orchestrator["orchestrator/"]
+  Orchestrator --> Backend["backend/mod.rs"]
+  App --> Backend
+  Backend --> Agy["backend/agy/ (Gemini CLI)"]
+  Backend --> Codex["backend/codex/ (Codex CLI)"]
+  App --> Bash["backend/bash.rs"]
 ```
 
 | Module | Responsibility |
 | --- | --- |
-| `src/main.rs` | CLI flag parsing, terminal lifecycle, and Tokio runtime setup |
-| `src/app.rs` | Application state machine, input handling, and command dispatch |
-| `src/orchestrator.rs` | Bidirectional `Plan → Execute → Review` loop and `<handoff_context>` builder |
-| `src/backend/agy.rs` | Subprocess spawning, streaming, and event parsing for Gemini (`agy`) |
-| `src/backend/codex.rs` | Subprocess spawning, JSON-stream parsing, and event handling for Codex (`codex`) |
-| `src/backend/bash.rs` | Integrated `! bash` command execution with output limits |
-| `src/store.rs` | Discovery and normalization of local `agy`/`codex` chats plus `[MIX]` persistence |
-| `src/sanitize.rs` | Streaming cleanup of internal tags, hidden reasoning, and citation markers |
-| `src/quota.rs` | 5h/7d Codex quota reader and AGY usage statistics |
-| `src/config.rs`, `src/theme.rs` | Global (`config.toml`), per-project (`.duo.toml`), and theme (`theme.toml`) loaders |
-| `src/ui/` | Markdown/link renderer, chat list, diff viewer, model/theme pickers, and modals |
+| [`src/main.rs`](src/main.rs) | CLI flag parsing, Tokio runtime setup and application startup |
+| [`src/app/`](src/app/) | Application state machine, input handling, and command dispatch |
+| [`src/orchestrator/`](src/orchestrator/) | Bidirectional `Plan → Execute → Review` loop |
+| [`src/platform/`](src/platform/) | Terminal lifecycle, clipboard, links and OSC 8 |
+| [`src/backend/mod.rs`](src/backend/mod.rs) | Backend selection and `<handoff_context>` construction |
+| [`src/backend/agy/`](src/backend/agy/) | Subprocess spawning, streaming, and event parsing for Gemini (`agy`) |
+| [`src/backend/codex/`](src/backend/codex/) | Subprocess spawning, JSON-stream parsing, and event handling for Codex (`codex`) |
+| [`src/backend/bash.rs`](src/backend/bash.rs) | Integrated `! bash` command execution with output limits |
+| [`src/store/`](src/store/) | Discovery and normalization of local `agy`/`codex` chats plus `[MIX]` persistence |
+| [`src/sanitize/`](src/sanitize/) | Streaming cleanup of internal tags, hidden reasoning, and citation markers |
+| [`src/quota.rs`](src/quota.rs) | 5h/7d Codex quota reader and AGY usage statistics |
+| [`src/config.rs`](src/config.rs), [`src/config/`](src/config/), [`src/theme.rs`](src/theme.rs) | Global (`config.toml`), per-project (`.duo.toml`), and theme (`theme.toml`) loaders |
+| [`src/ui/`](src/ui/) | Markdown/link renderer, chat list, diff viewer, model/theme pickers, and modals |
 
 ## Controls
 
@@ -145,7 +154,7 @@ flowchart TB
 cargo test --all-targets
 ```
 
-- **97 unit tests** covering output sanitization (`sanitize.rs`), session store parsing (`store.rs`), markdown & link rendering (`ui/markdown.rs`), chat list filters (`ui/chat_list.rs`), model picker (`ui/model_picker.rs`), and orchestration helpers.
+- **113 tests on Unix** covering output sanitization (`sanitize/`), session store parsing (`store/`), markdown & link rendering (`ui/markdown/`), chat list filters (`ui/chat_list.rs`), model picker (`ui/model_picker/`), Ratatui frames, local CLI fixtures, and full orchestration runs.
 - **GitHub Actions CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `cargo check --all-targets`, `cargo test --all-targets`, and `cargo clippy --all-targets` on every push to `main` and pull request.
 
 ## License
