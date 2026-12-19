@@ -1,0 +1,242 @@
+use crate::app::*;
+impl App {
+    pub(in crate::app) fn handle_slash_command(&mut self, cmd: &str) {
+        let mut parts = cmd.split_whitespace();
+        let name = parts.next().unwrap_or("");
+        let arg = parts.next().unwrap_or("");
+
+        match name {
+            "/help" => {
+                self.push_system_message(
+                    "Команды: ! (BASH), /bash, /chats (^H), /find (^F), /export [путь], /fork [название], /diff (^D), /project-config [init|reload], /keys (? / F1), /model (^P / F2), /usage, /img [путь|clear] (^V), /gemini, /gpt, /orch [gemini|gpt], /mode [plan|safe|auto], /send-mode [queue|immediate] (Alt+I), /immediate, /queue, /plan-confirm, /tasks (^G), /settings (F4), /theme [codex|agy|midnight|reload], /new (^N), /clear, /quit (^Q)"
+                        .into(),
+                );
+            }
+            "/immediate" | "/steer" => {
+                self.set_busy_send_mode(BusySendMode::SendImmediately);
+            }
+            "/queue" => {
+                self.set_busy_send_mode(BusySendMode::Queue);
+            }
+            "/send-mode" => match arg.to_ascii_lowercase().as_str() {
+                "immediate" | "imm" | "now" | "steer" | "сразу" => {
+                    self.set_busy_send_mode(BusySendMode::SendImmediately);
+                }
+                "queue" | "q" | "очередь" => {
+                    self.set_busy_send_mode(BusySendMode::Queue);
+                }
+                "" => self.toggle_busy_send_mode(),
+                _ => self.set_notice("Использование: /send-mode [queue|immediate] (или Alt+I)"),
+            },
+            "/gemini" | "/agy" => {
+                self.set_mode(ChatMode::Gemini);
+                self.set_notice("Режим: Gemini (agy)");
+            }
+            "/gpt" | "/codex" => {
+                self.set_mode(ChatMode::Gpt);
+                self.set_notice("Режим: GPT (codex)");
+            }
+            "/chats" => self.open_chat_list(),
+            "/find" | "/search" => {
+                let raw = cmd.strip_prefix(name).map(str::trim).unwrap_or("");
+                self.open_search((!raw.is_empty()).then_some(raw));
+            }
+            "/export" => {
+                let raw = cmd.strip_prefix(name).map(str::trim).unwrap_or("");
+                match save_thread_export(&self.thread, (!raw.is_empty()).then_some(raw)) {
+                    Ok(path) => {
+                        let msg = format!("Диалог экспортирован в {}", path.display());
+                        self.push_system_message(msg.clone());
+                        self.set_notice(msg);
+                    }
+                    Err(e) => {
+                        self.push_system_message(format!("Ошибка экспорта: {e}"));
+                    }
+                }
+            }
+            "/fork" => {
+                if self.agent.busy_label.is_some() {
+                    self.set_notice("Дождитесь завершения или нажмите Esc перед /fork");
+                    return;
+                }
+                self.spawn_save_thread();
+                let raw = cmd.strip_prefix(name).map(str::trim).unwrap_or("");
+                let forked = fork_thread(&self.thread, (!raw.is_empty()).then_some(raw));
+                let title = forked.title.clone();
+                self.thread = forked;
+                self.tasks.clear();
+                self.agent.queued_prompts.clear();
+                self.input.pending_images.clear();
+                self.selection.mouse = None;
+                self.md_cache.clear();
+                self.close_search();
+                self.scroll_to_bottom();
+                self.sync_history_from_thread();
+                self.spawn_save_thread();
+                self.push_system_message(format!("Создана ветка диалога: {title}"));
+                self.set_notice(format!("Ветка создана: {title}"));
+            }
+            "/diff" => self.open_diff_modal(),
+            "/project-config" | "/project" => match arg.to_ascii_lowercase().as_str() {
+                "init" => match write_project_config_template(&self.thread.workspace) {
+                    Ok(path) => {
+                        self.reload_project_config(false);
+                        let msg = format!("Конфиг проекта: {}", path.display());
+                        self.push_system_message(msg.clone());
+                        self.set_notice(msg);
+                    }
+                    Err(e) => {
+                        self.push_system_message(format!("Ошибка создания .duo.toml: {e}"));
+                    }
+                },
+                "reload" => {
+                    self.reload_project_config(true);
+                    let msg = match &self.active_project_config {
+                        Some(p) => format!("Загружен .duo.toml: {}", p.display()),
+                        None => {
+                            "Локальный .duo.toml не найден (используются общие настройки)".into()
+                        }
+                    };
+                    self.push_system_message(msg.clone());
+                    self.set_notice(msg);
+                }
+                "" | "status" => {
+                    let msg = match &self.active_project_config {
+                        Some(p) => format!(
+                            "Активен проектный конфиг: {} (/project-config reload чтобы перечитать)",
+                            p.display()
+                        ),
+                        None => {
+                            "Проектный .duo.toml не найден. Введите /project-config init для создания шаблона.".into()
+                        }
+                    };
+                    self.push_system_message(msg);
+                }
+                _ => {
+                    self.set_notice("Использование: /project-config [status|init|reload]");
+                }
+            },
+            "/keys" | "/shortcuts" => self.open_keys_modal(),
+            "/settings" | "/config" => self.modals.settings_modal.open_with(&self.base_config),
+            "/model" | "/models" => self.open_model_picker(),
+            "/new" => self.new_chat(),
+            "/clear" => {
+                self.thread.messages.clear();
+                self.thread.last_synced_agy_idx = 0;
+                self.thread.last_synced_codex_idx = 0;
+                self.thread.agy_session_id = None;
+                self.thread.codex_session_id = None;
+                self.tasks.clear();
+                self.agent.queued_prompts.clear();
+                self.selection.mouse = None;
+                self.close_search();
+                self.scroll_to_bottom();
+                self.md_cache.clear();
+                self.sync_history_from_thread();
+                self.spawn_save_thread();
+            }
+            "/tasks" => {
+                self.tasks_expanded = !self.tasks_expanded;
+                if self.tasks.is_empty() {
+                    self.set_notice("Активных шагов пока нет");
+                } else {
+                    self.set_notice(if self.tasks_expanded {
+                        "Панель шагов развёрнута"
+                    } else {
+                        "Панель шагов свёрнута"
+                    });
+                }
+            }
+            "/theme" => match arg.to_ascii_lowercase().as_str() {
+                "" => {
+                    self.modals.theme_picker.open_with(&self.theme);
+                }
+                "reload" => {
+                    self.theme = Theme::load_or_create();
+                    self.set_notice(format!("Тема загружена: {}", self.theme.name));
+                }
+                "codex" => {
+                    self.theme = Theme::from_preset(ThemePreset::Codex);
+                    let _ = self.theme.save();
+                    self.set_notice("Применена тема Codex (сохранена)");
+                }
+                "agy" => {
+                    self.theme = Theme::from_preset(ThemePreset::Agy);
+                    let _ = self.theme.save();
+                    self.set_notice("Применена тема AGY (сохранена)");
+                }
+                "midnight" => {
+                    self.theme = Theme::from_preset(ThemePreset::Midnight);
+                    let _ = self.theme.save();
+                    self.set_notice("Применена тема Midnight (сохранена)");
+                }
+                _ => {
+                    self.set_notice("Использование: /theme [codex|agy|midnight|reload]");
+                }
+            },
+            "/plan-confirm" => {
+                self.base_config.confirm_orch_plan = !self.base_config.confirm_orch_plan;
+                let _ = self.base_config.save();
+                self.config.confirm_orch_plan = self.base_config.confirm_orch_plan;
+                self.push_system_message(format!(
+                    "Подтверждение плана оркестратора: {}",
+                    if self.config.confirm_orch_plan {
+                        "ВКЛ"
+                    } else {
+                        "ВЫКЛ"
+                    }
+                ));
+            }
+            "/orch" => {
+                self.set_mode(ChatMode::Orch);
+                match arg.to_ascii_lowercase().as_str() {
+                    "gpt" | "codex" => self.orch_dir = OrchDirection::GptToGemini,
+                    "gemini" | "agy" => self.orch_dir = OrchDirection::GeminiToGpt,
+                    _ => {}
+                }
+                self.set_notice(format!("Режим: Orch ({})", self.orch_dir.label()));
+            }
+            "/mode" => match arg.to_ascii_lowercase().as_str() {
+                "plan" => self.safety = SafetyMode::Plan,
+                "safe" => self.safety = SafetyMode::Safe,
+                "auto" => self.safety = SafetyMode::Auto,
+                _ => self.safety = self.safety.next(),
+            },
+            "/usage" | "/limits" => {
+                self.spawn_quota_refresh();
+                self.spawn_agy_usage_fetch();
+                self.modals.usage_modal.scroll = 0;
+                self.modals.usage_modal.open = true;
+            }
+            "/bash" | "/sh" => {
+                let raw_arg = cmd.strip_prefix(name).map(str::trim).unwrap_or("");
+                if raw_arg.is_empty() {
+                    let next = !self.input.bash_mode;
+                    self.set_bash_mode(next);
+                    self.set_notice(if self.input.bash_mode {
+                        "Режим BASH (!) — Enter выполнить, Esc / Backspace выйти"
+                    } else {
+                        "Выход из режима BASH"
+                    });
+                } else {
+                    self.start_bash_command(raw_arg.to_string());
+                }
+            }
+            "/img" | "/image" => {
+                let raw_arg = cmd.strip_prefix(name).map(str::trim).unwrap_or("");
+                if raw_arg.eq_ignore_ascii_case("clear") {
+                    self.input.pending_images.clear();
+                    self.set_notice("Вложения очищены");
+                } else if raw_arg.is_empty() {
+                    self.paste_from_clipboard();
+                } else {
+                    self.attach_image_path(raw_arg);
+                }
+            }
+            "/quit" | "/exit" => self.should_quit = true,
+            _ => {
+                self.push_system_message(format!("Неизвестная команда: {name}. Введите /help"));
+            }
+        }
+    }
+}

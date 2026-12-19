@@ -1,0 +1,9 @@
+mod chat_list;
+mod diff;
+mod keys;
+mod model_picker;
+mod permissions;
+mod plan_confirm;
+mod questions;
+mod settings;
+mod theme;

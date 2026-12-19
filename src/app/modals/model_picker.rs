@@ -1,0 +1,139 @@
+use crate::app::*;
+impl App {
+    pub(in crate::app) fn handle_model_picker_key(&mut self, key: KeyEvent) {
+        let is_press = key.kind == KeyEventKind::Press;
+        match key.code {
+            KeyCode::Esc if is_press => self.modals.model_picker.open = false,
+            KeyCode::Tab if is_press => {
+                if self.modals.model_picker.is_agy_orchestrator_selected() {
+                    if key.modifiers.contains(KeyModifiers::SHIFT) {
+                        self.modals.model_picker.orch_prev_field();
+                    } else {
+                        self.modals.model_picker.orch_next_field();
+                    }
+                } else {
+                    self.modals.model_picker.active_tab =
+                        self.modals.model_picker.active_tab.other();
+                }
+            }
+            KeyCode::BackTab if is_press => {
+                if self.modals.model_picker.is_agy_orchestrator_selected() {
+                    self.modals.model_picker.orch_prev_field();
+                } else {
+                    self.modals.model_picker.active_tab =
+                        self.modals.model_picker.active_tab.other();
+                }
+            }
+            KeyCode::Char('1') if is_press => {
+                self.modals.model_picker.active_tab = AgentKind::Gemini
+            }
+            KeyCode::Char('2') if is_press => self.modals.model_picker.active_tab = AgentKind::Gpt,
+            KeyCode::Up => self.modals.model_picker.move_up(),
+            KeyCode::Down => self.modals.model_picker.move_down(),
+            KeyCode::Left => {
+                if self.modals.model_picker.is_agy_orchestrator_selected() {
+                    self.modals.model_picker.cycle_focused_orchestrator(false);
+                } else {
+                    self.modals.model_picker.cycle_effort(false);
+                }
+            }
+            KeyCode::Right => {
+                if self.modals.model_picker.is_agy_orchestrator_selected() {
+                    self.modals.model_picker.cycle_focused_orchestrator(true);
+                } else {
+                    self.modals.model_picker.cycle_effort(true);
+                }
+            }
+            KeyCode::Enter if is_press => {
+                if let Some((pb, pe, eb, ee)) = self.modals.model_picker.selected_agy_orchestrator()
+                {
+                    self.base_config.agy_orch_planner_model = pb.clone();
+                    self.base_config.agy_orch_planner_effort = pe.clone();
+                    self.base_config.agy_orch_executor_model = eb.clone();
+                    self.base_config.agy_orch_executor_effort = ee.clone();
+                    self.config.agy_orch_planner_model = pb;
+                    self.config.agy_orch_planner_effort = pe;
+                    self.config.agy_orch_executor_model = eb;
+                    self.config.agy_orch_executor_effort = ee;
+                }
+                let mut notice = "Модели сохранены".to_string();
+                if let Some(sel) = self.modals.model_picker.selected_agy_selection() {
+                    match sel {
+                        AgyModelSelection::Single { model_id, effort } => {
+                            self.base_config.agy_model = model_id.clone();
+                            self.base_config.agy_effort = effort.clone();
+                            self.config.agy_model = model_id;
+                            self.config.agy_effort = effort;
+                        }
+                        AgyModelSelection::Orchestrator {
+                            acp_model_id,
+                            planner_base,
+                            planner_effort,
+                            executor_base,
+                            executor_effort,
+                        } => {
+                            self.base_config.agy_model = acp_model_id.clone();
+                            self.base_config.agy_effort.clear();
+                            self.config.agy_model = acp_model_id;
+                            self.config.agy_effort.clear();
+                            let (p_id, e_id) = self.config.agy_orchestrator_role_ids();
+                            sync_agy_orchestrator_settings(&p_id, &e_id);
+                            notice = format!(
+                                "Orchestrator: {} → {}",
+                                compact_agy_role_short(&planner_base, &planner_effort),
+                                compact_agy_role_short(&executor_base, &executor_effort),
+                            );
+                        }
+                    }
+                }
+                if let Some((m, e)) = self.modals.model_picker.selected_pair(AgentKind::Gpt) {
+                    self.base_config.codex_model = m.clone();
+                    self.base_config.codex_effort = e.clone();
+                    self.config.codex_model = m;
+                    self.config.codex_effort = e;
+                }
+                #[cfg(not(test))]
+                let _ = self.base_config.save();
+                self.modals.model_picker.open = false;
+                self.set_notice(notice);
+            }
+            _ => {}
+        }
+    }
+
+    pub(in crate::app) fn handle_usage_modal_key(&mut self, key: KeyEvent) {
+        let is_press = key.kind == KeyEventKind::Press;
+        match key.code {
+            KeyCode::Esc | KeyCode::Enter if is_press => self.modals.usage_modal.open = false,
+            KeyCode::Up => {
+                self.modals.usage_modal.scroll = self.modals.usage_modal.scroll.saturating_sub(1)
+            }
+            KeyCode::Down => {
+                self.modals.usage_modal.scroll = self.modals.usage_modal.scroll.saturating_add(1)
+            }
+            KeyCode::PageUp => {
+                self.modals.usage_modal.scroll = self.modals.usage_modal.scroll.saturating_sub(5)
+            }
+            KeyCode::PageDown => {
+                self.modals.usage_modal.scroll = self.modals.usage_modal.scroll.saturating_add(5)
+            }
+            KeyCode::Char(c) if is_press => {
+                let lc = c.to_lowercase().next().unwrap_or(c);
+                match lc {
+                    'r' | 'к' => {
+                        self.spawn_quota_refresh();
+                        self.spawn_agy_usage_fetch();
+                    }
+                    'q' | 'й' => self.modals.usage_modal.open = false,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(in crate::app) fn open_model_picker(&mut self) {
+        self.modals.model_picker.sync_from_config(&self.config);
+        self.modals.model_picker.open = true;
+    }
+}

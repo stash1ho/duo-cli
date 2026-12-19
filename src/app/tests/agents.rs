@@ -1,0 +1,229 @@
+use super::*;
+#[test]
+fn test_compute_effective_tps_single_chunk_vs_stream() {
+    // Short fast Cyrillic streamed reply (~12 tokens over 0.14s after 9.3s startup/TTFT)
+    // must report real decode speed (~72.9 tok/s), NOT 12/9.3 = 1.3 tok/s!
+    let tps_short_fast = compute_effective_tps(12, 12, 20, 17, 6, 0.14, 9.3).unwrap();
+    assert!((tps_short_fast - (12.0 * (17.0 / 20.0) / 0.14)).abs() < 0.05);
+
+    // Very fast short stream (30ms across 3 chunks) still measures real decode speed.
+    let tps_very_fast = compute_effective_tps(16, 16, 36, 28, 3, 0.03, 24.7).unwrap();
+    assert!((tps_very_fast - (16.0 * (28.0 / 36.0) / 0.03)).abs() < 0.1);
+
+    // Tiny unstreamed 1-chunk reply still displays fallback rate instead of disappearing.
+    let tps_tiny_single = compute_effective_tps(12, 12, 13, 0, 1, 0.0, 6.9).unwrap();
+    assert!((tps_tiny_single - (12.0 / 6.9)).abs() < 0.01);
+
+    // Long single-chunk flush after 14s divides by gen_turn_secs, not 0.05s.
+    let tps_single = compute_effective_tps(280, 280, 950, 0, 1, 0.05, 14.0).unwrap();
+    assert!((tps_single - 20.0).abs() < 0.01);
+
+    // Smooth multi-chunk stream matching text length uses unbiased post-first-chunk active span.
+    let tps_stream = compute_effective_tps(200, 200, 700, 686, 12, 4.0, 10.0).unwrap();
+    assert!((tps_stream - 49.0).abs() < 0.05);
+
+    // Multi-step turn with tool calls + short final reply must use gen_turn_secs,
+    // NOT divide whole-turn tokens by the final reply's sub-second stream span.
+    let tps_multi = compute_effective_tps(1833, 3200, 310, 290, 15, 0.8, 160.0).unwrap();
+    assert!((tps_multi - 20.0).abs() < 0.01);
+
+    // Buffered burst delivering 500 tokens in 0.42s (>800 tok/s) falls back to gen_turn_secs.
+    let tps_burst = compute_effective_tps(500, 500, 1800, 1700, 5, 0.42, 7.0).unwrap();
+    assert!((tps_burst - (500.0 / 7.0)).abs() < 0.01);
+
+    // Cyrillic estimator produces more tokens per char than ASCII.
+    assert!(estimate_tokens("Привет мир") > estimate_tokens("Hello wld!"));
+}
+
+#[test]
+fn test_apply_tool_update_in_place() {
+    let mut app = make_test_app();
+    app.apply_tool_update(
+        AgentKind::Gpt,
+        ToolCallUpdate {
+            call_id: "c1".to_string(),
+            status: crate::types::ToolStatus::Running,
+            category: crate::types::ToolCategory::Command,
+            summary: "run cargo test".to_string(),
+            target: Some("cargo test".to_string()),
+            diff: None,
+        },
+    );
+    assert_eq!(app.thread.messages.len(), 1);
+    assert_eq!(
+        app.thread.messages[0].tool_status,
+        Some(crate::types::ToolStatus::Running)
+    );
+
+    app.apply_tool_update(
+        AgentKind::Gpt,
+        ToolCallUpdate {
+            call_id: "c1".to_string(),
+            status: crate::types::ToolStatus::Success,
+            category: crate::types::ToolCategory::Command,
+            summary: "run cargo test (ok)".to_string(),
+            target: None,
+            diff: None,
+        },
+    );
+    assert_eq!(app.thread.messages.len(), 1);
+    assert_eq!(app.thread.messages[0].content, "codex: run cargo test (ok)");
+    assert_eq!(
+        app.thread.messages[0].tool_status,
+        Some(crate::types::ToolStatus::Success)
+    );
+    assert_eq!(
+        app.thread.messages[0].tool_target.as_deref(),
+        Some("cargo test")
+    );
+}
+
+#[test]
+fn test_submit_while_busy_queues_prompt_and_esc_restores_it() {
+    let mut app = make_test_app();
+    app.agent.busy_label = Some("Gemini думает...".to_string());
+    app.insert_str("следующий вопрос");
+    app.submit_input();
+
+    assert_eq!(app.input.lines, vec![""]);
+    assert_eq!(app.agent.queued_prompts.len(), 1);
+    assert_eq!(app.agent.queued_prompts[0].text, "следующий вопрос");
+
+    // Esc cancels active run and restores queued prompt back into input box.
+    app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(app.agent.busy_label.is_none());
+    assert!(app.agent.queued_prompts.is_empty());
+    assert_eq!(app.input.lines, vec!["следующий вопрос"]);
+}
+
+#[test]
+fn test_send_immediately_steers_active_turn_and_ignores_stale_events() {
+    let mut app = make_test_app();
+    app.mode = ChatMode::Gpt;
+    app.agent.active_agent = Some(AgentKind::Gpt);
+    app.agent.active_turn_id = 7;
+    app.agent.busy_label = Some("GPT думает...".to_string());
+    app.thread
+        .messages
+        .push(ChatMessage::basic(MessageRole::User, "Первый запрос"));
+    app.thread.messages.push(ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gpt),
+        "Частичный ",
+    ));
+    app.agent.streaming_msg_idx = Some(1);
+
+    let (stx, mut srx) = mpsc::unbounded_channel();
+    app.agent.steer_tx = Some(stx);
+
+    // Alt+I toggles Queue -> SendImmediately
+    assert_eq!(app.config.busy_send_mode, BusySendMode::Queue);
+    app.handle_key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::ALT));
+    assert_eq!(app.config.busy_send_mode, BusySendMode::SendImmediately);
+
+    // Submit while busy in SendImmediately mode steers active turn without queuing.
+    app.insert_str("Уточнение сразу");
+    app.submit_input();
+    assert!(app.agent.queued_prompts.is_empty());
+    let steered = srx.try_recv().expect("expected SteerMessage on steer_tx");
+    assert_eq!(steered.prompt, "Уточнение сразу");
+    assert_eq!(app.thread.messages.len(), 4);
+    assert!(matches!(app.thread.messages[2].role, MessageRole::User));
+    assert_eq!(app.thread.messages[2].content, "Уточнение сразу");
+    assert!(matches!(
+        app.thread.messages[3].role,
+        MessageRole::Assistant(AgentKind::Gpt)
+    ));
+    assert_eq!(app.agent.streaming_msg_idx, Some(3));
+
+    // Stale events from an older turn_id are ignored cleanly.
+    app.handle_app_event(AppEvent::SingleBackend(
+        6,
+        AgentKind::Gpt,
+        BackendEvent::Error("stale cancel".into()),
+    ));
+    assert!(app.agent.busy_label.is_some());
+    assert_eq!(app.thread.messages.len(), 4);
+}
+
+#[test]
+fn test_apply_tool_update_scopes_to_current_turn_and_no_double_prefix() {
+    let mut app = make_test_app();
+
+    // Turn 1: user prompt + thought + completed assistant reply.
+    app.thread
+        .messages
+        .push(ChatMessage::basic(MessageRole::User, "Первый вопрос"));
+    app.apply_tool_update(
+        AgentKind::Gemini,
+        ToolCallUpdate {
+            call_id: "agy-thought".into(),
+            category: crate::types::ToolCategory::Thought,
+            status: crate::types::ToolStatus::Thought,
+            summary: "Thought for 5s (turn 1)".into(),
+            target: None,
+            diff: None,
+        },
+    );
+    app.thread.messages.push(ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gemini),
+        "Ответ 1",
+    ));
+
+    // Turn 2: new user prompt + live streaming slot + new tools.
+    app.thread
+        .messages
+        .push(ChatMessage::basic(MessageRole::User, "Второй вопрос"));
+    app.thread.messages.push(ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gemini),
+        String::new(),
+    ));
+    app.agent.streaming_msg_idx = Some(app.thread.messages.len() - 1);
+
+    // Thought in Turn 2 has the same call_id "agy-thought" -> must NOT overwrite Turn 1!
+    app.apply_tool_update(
+        AgentKind::Gemini,
+        ToolCallUpdate {
+            call_id: "agy-thought".into(),
+            category: crate::types::ToolCategory::Thought,
+            status: crate::types::ToolStatus::Thought,
+            summary: "Thought for 1s (turn 2)".into(),
+            target: None,
+            diff: None,
+        },
+    );
+    // Empty call_id search_web -> must keep single prefix and NOT collide with another empty call_id.
+    app.apply_tool_update(
+        AgentKind::Gemini,
+        ToolCallUpdate {
+            call_id: String::new(),
+            category: crate::types::ToolCategory::Other,
+            status: crate::types::ToolStatus::Success,
+            summary: "agy: search query one".into(),
+            target: Some("query one".into()),
+            diff: None,
+        },
+    );
+    app.apply_tool_update(
+        AgentKind::Gemini,
+        ToolCallUpdate {
+            call_id: String::new(),
+            category: crate::types::ToolCategory::Other,
+            status: crate::types::ToolStatus::Success,
+            summary: "agy: search query two".into(),
+            target: Some("query two".into()),
+            diff: None,
+        },
+    );
+
+    assert_eq!(
+        app.thread.messages[1].content,
+        "agy: Thought for 5s (turn 1)"
+    );
+    assert_eq!(
+        app.thread.messages[4].content,
+        "agy: Thought for 1s (turn 2)"
+    );
+    assert_eq!(app.thread.messages[5].content, "agy: search query one");
+    assert_eq!(app.thread.messages[6].content, "agy: search query two");
+    assert!(app.thread.messages[5].tool_call_id.is_none());
+}

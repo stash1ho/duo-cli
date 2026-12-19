@@ -3,6 +3,7 @@ mod backend;
 mod complete;
 mod config;
 mod orchestrator;
+mod platform;
 mod quota;
 mod sanitize;
 mod store;
