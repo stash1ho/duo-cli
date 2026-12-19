@@ -41,8 +41,7 @@ impl App {
                     if self.modals.keys_modal.active_tab == KeysTab::Customize {
                         self.modals.keys_modal.move_up();
                     } else {
-                        self.modals.keys_modal.scroll =
-                            self.modals.keys_modal.scroll.saturating_sub(2);
+                        self.modals.keys_modal.scroll_up(2);
                     }
                 } else if self.modals.usage_modal.open {
                     self.modals.usage_modal.scroll =
@@ -61,8 +60,7 @@ impl App {
                     if self.modals.keys_modal.active_tab == KeysTab::Customize {
                         self.modals.keys_modal.move_down();
                     } else {
-                        self.modals.keys_modal.scroll =
-                            self.modals.keys_modal.scroll.saturating_add(2);
+                        self.modals.keys_modal.scroll_down(2);
                     }
                 } else if self.modals.usage_modal.open {
                     self.modals.usage_modal.scroll =

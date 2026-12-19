@@ -13,7 +13,7 @@ impl App {
         match name {
             "/help" => {
                 self.push_system_message(
-                    "Команды: ! (BASH), /bash, /chats (^H), /find (^F), /export [путь], /fork [название], /diff (^D), /project-config [init|reload], /keys (? / F1), /model (^P / F2), /usage, /img [путь|clear] (^V), /gemini, /gpt, /orch [gemini|gpt], /mode [plan|safe|auto], /send-mode [queue|immediate] (Alt+I), /immediate, /queue, /plan-confirm, /tasks (^G), /settings (F4), /theme [codex|agy|midnight|reload], /new (^N), /clear, /quit (^Q)"
+                    "Команды: ! (BASH), /bash, /chats (^H), /find (^F / ^/), /export [путь], /fork [название], /diff (^D), /project-config [init|reload], /keys (? / F1), /model (^P / F2), /usage, /img [путь|clear] (^V), /gemini, /gpt, /orch [gemini|gpt], /mode [plan|safe|auto], /send-mode [queue|immediate] (Alt+I), /immediate, /queue, /plan-confirm, /tasks (^G), /settings (F4), /theme [codex|agy|midnight|reload], /new (^N), /clear, /help, /quit (^Q)"
                         .into(),
                 );
             }

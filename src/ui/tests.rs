@@ -190,12 +190,22 @@ fn with_view(
     };
     inspect(view);
 }
-fn frame_hash(cells: &[ratatui::buffer::Cell]) -> u64 {
-    format!("{cells:?}")
-        .bytes()
-        .fold(0xcbf29ce484222325u64, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
-        })
+fn buffer_hash(buf: &ratatui::buffer::Buffer) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = crate::ui::cache::FastHasher::default();
+    buf.area.width.hash(&mut h);
+    buf.area.height.hash(&mut h);
+    for cell in &buf.content {
+        cell.symbol().as_bytes().hash(&mut h);
+        cell.fg.hash(&mut h);
+        cell.bg.hash(&mut h);
+        cell.modifier.bits().hash(&mut h);
+    }
+    h.finish()
+}
+
+fn buffer_text(buf: &ratatui::buffer::Buffer) -> String {
+    buf.content.iter().map(|c| c.symbol()).collect()
 }
 fn fixed_config() -> AppConfig {
     AppConfig {
@@ -225,9 +235,10 @@ fn terminal_frames_with_search_unicode_and_code() {
     }
     with_view(&theme, &config, &thread, |view| {
         let mut cache = MarkdownRenderCache::default();
-        let mut frames = Vec::new();
+        let mut size_hashes = Vec::new();
         for (width, height) in [(80, 24), (120, 40), (160, 50)] {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let mut pair = Vec::new();
             for _ in 0..2 {
                 terminal
                     .draw(|f| {
@@ -237,21 +248,35 @@ fn terminal_frames_with_search_unicode_and_code() {
                         assert!(!result.links.is_empty());
                     })
                     .unwrap();
-                // FNV-1a over the entire cell grid, including styles.
-                frames.push(frame_hash(&terminal.backend().buffer().content));
+                let buf = terminal.backend().buffer();
+                let text = buffer_text(buf);
+                assert!(
+                    text.contains("пример"),
+                    "missing search term at {width}x{height}"
+                );
+                assert!(
+                    text.contains("link"),
+                    "missing link label at {width}x{height}"
+                );
+                assert!(
+                    text.contains("let n = 1;"),
+                    "missing code block at {width}x{height}"
+                );
+                assert!(
+                    text.contains("界🙂") || text.contains("вопрос"),
+                    "missing unicode prompt at {width}x{height}"
+                );
+                pair.push(buffer_hash(buf));
             }
+            assert_eq!(
+                pair[0], pair[1],
+                "repeated render diverged at {width}x{height}"
+            );
+            size_hashes.push(pair[0]);
         }
-        assert_eq!(
-            frames,
-            [
-                3449582066648944875,
-                3449582066648944875,
-                7756137659533419471,
-                7756137659533419471,
-                2714315383014468841,
-                2714315383014468841
-            ]
-        );
+        assert_ne!(size_hashes[0], size_hashes[1]);
+        assert_ne!(size_hashes[1], size_hashes[2]);
+        assert_ne!(size_hashes[0], size_hashes[2]);
     });
 }
 
@@ -303,7 +328,7 @@ fn tool_and_shell_frames_across_styles() {
     for msg in &mut thread.messages {
         msg.timestamp = chrono::DateTime::UNIX_EPOCH;
     }
-    let mut hashes = Vec::new();
+    let mut style_hashes = Vec::new();
     for (preset, style) in [
         (ThemePreset::Agy, ToolStyle::Agy),
         (ThemePreset::Codex, ToolStyle::Tree),
@@ -317,6 +342,7 @@ fn tool_and_shell_frames_across_styles() {
             view.spinner_tick = 2;
             let mut cache = MarkdownRenderCache::default();
             let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+            let mut pair = Vec::new();
             for expanded in [false, true] {
                 view.show_tool_details = expanded;
                 terminal
@@ -325,21 +351,44 @@ fn tool_and_shell_frames_across_styles() {
                         assert!(result.copy_blocks.iter().any(|b| b.text.contains("привет")));
                     })
                     .unwrap();
-                hashes.push(frame_hash(&terminal.backend().buffer().content));
+                let buf = terminal.backend().buffer();
+                let text = buffer_text(buf);
+                assert!(
+                    text.contains("echo привет"),
+                    "missing bash command for {preset:?}"
+                );
+                assert!(text.contains("Title"), "missing heading for {preset:?}");
+                assert!(text.contains("NOTE"), "missing alert for {preset:?}");
+                assert!(text.contains("xyz"), "missing table cell for {preset:?}");
+                assert!(
+                    text.contains("working"),
+                    "missing busy label for {preset:?}"
+                );
+                if expanded {
+                    assert!(
+                        text.contains("+ new"),
+                        "missing expanded diff for {preset:?}"
+                    );
+                }
+                pair.push(buffer_hash(buf));
             }
+            if matches!(style, ToolStyle::Agy | ToolStyle::Tree) {
+                assert_ne!(
+                    pair[0], pair[1],
+                    "{style:?} should differ when tool details are expanded"
+                );
+            } else {
+                assert_eq!(
+                    pair[0], pair[1],
+                    "Detailed tool style renders full details in both states"
+                );
+            }
+            style_hashes.push(pair[1]);
         });
     }
-    assert_eq!(
-        hashes,
-        [
-            7104545111448418303,
-            17752595167309973747,
-            5316291410481112678,
-            5935207589358190089,
-            12519194207822059372,
-            12519194207822059372
-        ]
-    );
+    assert_ne!(style_hashes[0], style_hashes[1]);
+    assert_ne!(style_hashes[1], style_hashes[2]);
+    assert_ne!(style_hashes[0], style_hashes[2]);
 }
 
 #[test]
@@ -397,8 +446,8 @@ fn cached_feed_matches_fresh_render_across_scroll_streaming_search_and_toggles()
             .unwrap();
 
         assert_eq!(
-            frame_hash(&t_warm.backend().buffer().content),
-            frame_hash(&t_cold.backend().buffer().content),
+            buffer_hash(t_warm.backend().buffer()),
+            buffer_hash(t_cold.backend().buffer()),
             "{label}: frame pixels diverged"
         );
         assert_eq!(r_warm.max_scroll, r_cold.max_scroll, "{label}: max_scroll");

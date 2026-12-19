@@ -233,7 +233,7 @@ fn test_empty_thread_detection() {
 
 #[test]
 fn test_input_history_roundtrip() {
-    let tmp = std::env::temp_dir().join("duo_hist_test.json");
+    let tmp = std::env::temp_dir().join(format!("duo_hist_test_{}.json", uuid::Uuid::new_v4()));
     let _ = fs::remove_file(&tmp);
 
     let prompts: Vec<String> = (0..210).map(|i| format!("prompt-{i}")).collect();
@@ -251,7 +251,8 @@ fn test_input_history_roundtrip() {
 
 #[test]
 fn test_chat_meta_export_and_fork() {
-    let meta_path = std::env::temp_dir().join("duo_meta_test.json");
+    let meta_path =
+        std::env::temp_dir().join(format!("duo_meta_test_{}.json", uuid::Uuid::new_v4()));
     let _ = fs::remove_file(&meta_path);
 
     let mut meta = ChatMetaStore::default();
@@ -347,4 +348,42 @@ fn save_thread_to_dir_concurrent_writes_leave_valid_json_and_no_tmp_files() {
         .collect();
     assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn corrupt_history_and_meta_json_return_defaults() {
+    let dir = std::env::temp_dir().join(format!("duo-corrupt-json-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    let hist_path = dir.join("history.json");
+    let meta_path = dir.join("chat_meta.json");
+    fs::write(&hist_path, "{broken json").unwrap();
+    fs::write(&meta_path, "not-an-object").unwrap();
+
+    let hist = load_input_history_from(&hist_path);
+    assert!(hist.prompt.is_empty());
+    assert!(hist.bash.is_empty());
+
+    let meta = load_chat_meta_from(&meta_path);
+    assert!(meta.pinned.is_empty());
+    assert!(meta.custom_titles.is_empty());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn corrupt_codex_rollout_jsonl_skips_bad_lines() {
+    let sample = concat!(
+        "{not valid json}\n",
+        r#"{"timestamp":"2026-12-04T10:00:00Z","type":"response_item","payload":{"role":"user"}}"#,
+        "\n",
+        r#"{"timestamp":"2026-12-04T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"valid"}]}}"#,
+        "\n",
+        r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"reply"}]}}"#,
+    );
+    let msgs = parse_codex_rollout_messages(sample);
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[0].role, MessageRole::User);
+    assert_eq!(msgs[0].content, "valid");
+    assert_eq!(msgs[1].role, MessageRole::Assistant(AgentKind::Gpt));
+    assert_eq!(msgs[1].content, "reply");
 }

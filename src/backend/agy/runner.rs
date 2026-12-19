@@ -3,15 +3,11 @@ use crate::backend::agy::permissions::permission_response;
 use crate::backend::agy::protocol::{build_agy_acp_args, build_agy_prompt_blocks};
 use crate::backend::agy::setup::start_prompt;
 use crate::backend::agy::state::AgyAcpState;
-use crate::backend::shared::rpc::{collect_stderr, write_rpc};
+use crate::backend::shared::rpc::{spawn_rpc_process, write_rpc};
 use crate::backend::RunOptions;
 use crate::types::{truncate_chars, AgentKind, BackendEvent, QuestionRequest, SteerMessage};
 use serde_json::{json, Value};
-use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::AsyncBufReadExt;
-use tokio::io::BufReader;
-use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 
 pub(in crate::backend) async fn run_agy_turn(
@@ -27,39 +23,22 @@ pub(in crate::backend) async fn run_agy_turn(
         return;
     }
 
-    let mut cmd = Command::new(&opts.bin_path);
-    cmd.current_dir(&opts.workspace)
-        .args(build_agy_acp_args(&opts))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
+    let proc = match spawn_rpc_process(
+        SERVER,
+        &opts.bin_path,
+        &opts.workspace,
+        build_agy_acp_args(&opts),
+    ) {
+        Ok(p) => p,
         Err(e) => {
-            let _ = tx.send(BackendEvent::Error(format!(
-                "Не удалось запустить {}: {e}",
-                opts.bin_path
-            )));
+            let _ = tx.send(BackendEvent::Error(e));
             return;
         }
     };
-
-    let Some(mut stdin) = child.stdin.take() else {
-        let _ = tx.send(BackendEvent::Error(
-            "Не удалось открыть stdin agy acp".into(),
-        ));
-        return;
-    };
-    let Some(stdout) = child.stdout.take() else {
-        let _ = tx.send(BackendEvent::Error(
-            "Не удалось открыть stdout agy acp".into(),
-        ));
-        return;
-    };
-    let stderr_task = collect_stderr(child.stderr.take());
-    let mut lines = BufReader::new(stdout).lines();
+    let mut child = proc.child;
+    let mut stdin = proc.stdin;
+    let mut lines = proc.lines;
+    let stderr_task = proc.stderr_task;
     let Some((sid, mut prompt_id, mut next_id)) = start_prompt(
         &opts,
         &mut lines,

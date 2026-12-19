@@ -54,12 +54,12 @@ impl App {
             KeyCode::Down | KeyCode::Char('j' | 'о') => self.modals.keys_modal.move_down(),
             KeyCode::PageUp => {
                 if self.modals.keys_modal.active_tab != KeysTab::Customize {
-                    self.modals.keys_modal.scroll = self.modals.keys_modal.scroll.saturating_sub(8);
+                    self.modals.keys_modal.scroll_up(8);
                 }
             }
             KeyCode::PageDown => {
                 if self.modals.keys_modal.active_tab != KeysTab::Customize {
-                    self.modals.keys_modal.scroll = self.modals.keys_modal.scroll.saturating_add(8);
+                    self.modals.keys_modal.scroll_down(8);
                 }
             }
             KeyCode::Left => {

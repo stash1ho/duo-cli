@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn test_parse_plain_cd_variants() {
-        let tmp = std::env::temp_dir().join("duo_cd_test");
+        let tmp = std::env::temp_dir().join(format!("duo_cd_test_{}", uuid::Uuid::new_v4()));
         let sub = tmp.join("sub dir");
         let _ = fs::create_dir_all(&sub);
 

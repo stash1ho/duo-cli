@@ -53,7 +53,10 @@ fn test_config_roundtrip() {
 
 #[test]
 fn test_sync_agy_orchestrator_settings_preserves_other_keys() {
-    let dir = std::env::temp_dir().join("duo_agy_settings_sync_test");
+    let dir = std::env::temp_dir().join(format!(
+        "duo_agy_settings_sync_test_{}",
+        uuid::Uuid::new_v4()
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("settings.json");
@@ -80,7 +83,7 @@ fn test_sync_agy_orchestrator_settings_preserves_other_keys() {
 
 #[test]
 fn test_project_config_discovery_and_override() {
-    let base = std::env::temp_dir().join("duo_proj_cfg_test");
+    let base = std::env::temp_dir().join(format!("duo_proj_cfg_test_{}", uuid::Uuid::new_v4()));
     let sub = base.join("nested").join("dir");
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(&sub).unwrap();
@@ -99,6 +102,17 @@ fn test_project_config_discovery_and_override() {
     assert_eq!(effective.default_mode, ChatMode::Gpt);
     assert_eq!(effective.default_safety_mode, SafetyMode::Plan);
     assert!(!effective.smooth_scroll);
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn corrupt_project_config_toml_returns_none() {
+    let base = std::env::temp_dir().join(format!("duo_bad_proj_cfg_{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&base).unwrap();
+    fs::write(base.join(".duo.toml"), "default_mode = [not valid toml").unwrap();
+
+    assert!(find_project_config(&base.to_string_lossy()).is_none());
 
     let _ = fs::remove_dir_all(&base);
 }

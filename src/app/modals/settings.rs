@@ -8,13 +8,14 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return;
         }
+        let is_press = key.kind == KeyEventKind::Press;
         if self.modals.settings_modal.editing_text {
             match key.code {
-                KeyCode::Esc => {
+                KeyCode::Esc if is_press => {
                     self.modals.settings_modal.editing_text = false;
                     self.modals.settings_modal.text_buf.clear();
                 }
-                KeyCode::Enter => {
+                KeyCode::Enter if is_press => {
                     if self
                         .modals
                         .settings_modal
@@ -41,7 +42,7 @@ impl App {
         }
 
         match key.code {
-            KeyCode::Esc => {
+            KeyCode::Esc if is_press => {
                 if let Some(orig) = self.modals.settings_modal.original.take() {
                     self.base_config = orig;
                     self.reload_project_config(false);
@@ -49,7 +50,7 @@ impl App {
                 self.modals.settings_modal.open = false;
                 self.set_notice("Изменения настроек отменены");
             }
-            KeyCode::Enter => {
+            KeyCode::Enter if is_press => {
                 match self.modals.settings_modal.selected_action() {
                     Some(SettingsAction::OpenModelPicker) => {
                         if let Err(e) = self.base_config.save() {
@@ -101,41 +102,47 @@ impl App {
                     }
                 }
             }
-            KeyCode::Tab => {
+            KeyCode::Tab if is_press => {
                 let next = self.modals.settings_modal.active_tab.next();
                 self.modals.settings_modal.set_tab(next);
             }
-            KeyCode::BackTab => {
+            KeyCode::BackTab if is_press => {
                 let prev = self.modals.settings_modal.active_tab.prev();
                 self.modals.settings_modal.set_tab(prev);
             }
-            KeyCode::Char('1') => self.modals.settings_modal.set_tab(SettingsTab::Startup),
-            KeyCode::Char('2') => self
+            KeyCode::Char('1') if is_press => {
+                self.modals.settings_modal.set_tab(SettingsTab::Startup)
+            }
+            KeyCode::Char('2') if is_press => self
                 .modals
                 .settings_modal
                 .set_tab(SettingsTab::Orchestrator),
-            KeyCode::Char('3') => self.modals.settings_modal.set_tab(SettingsTab::Interface),
-            KeyCode::Char('4') => self.modals.settings_modal.set_tab(SettingsTab::System),
-            KeyCode::Up | KeyCode::Char('k') => self.modals.settings_modal.move_up(),
-            KeyCode::Down | KeyCode::Char('j') => self.modals.settings_modal.move_down(),
-            KeyCode::Right | KeyCode::Char('l') | KeyCode::Char(' ') => {
+            KeyCode::Char('3') if is_press => {
+                self.modals.settings_modal.set_tab(SettingsTab::Interface)
+            }
+            KeyCode::Char('4') if is_press => {
+                self.modals.settings_modal.set_tab(SettingsTab::System)
+            }
+            KeyCode::Up | KeyCode::Char('k' | 'л') => self.modals.settings_modal.move_up(),
+            KeyCode::Down | KeyCode::Char('j' | 'о') => self.modals.settings_modal.move_down(),
+            KeyCode::Right | KeyCode::Char('l' | 'д') | KeyCode::Char(' ') => {
                 self.modals
                     .settings_modal
                     .cycle_selected(&mut self.base_config, true);
                 self.reload_project_config(false);
             }
-            KeyCode::Left | KeyCode::Char('h') => {
+            KeyCode::Left | KeyCode::Char('h' | 'р') => {
                 self.modals
                     .settings_modal
                     .cycle_selected(&mut self.base_config, false);
                 self.reload_project_config(false);
             }
-            KeyCode::Char('e') => {
+            KeyCode::Char('e' | 'у') if is_press => {
                 self.modals
                     .settings_modal
                     .start_text_edit(&self.base_config);
             }
-            KeyCode::Char('r') => {
+            KeyCode::Char('r' | 'к') if is_press => {
                 self.base_config = AppConfig::default();
                 self.reload_project_config(false);
                 self.set_notice("Настройки сброшены к значениям по умолчанию");

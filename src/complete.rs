@@ -100,7 +100,9 @@ pub fn detect_token_at_cursor(
         if (prefix.starts_with("/orch ")
             || prefix.starts_with("/mode ")
             || prefix.starts_with("/img ")
-            || prefix.starts_with("/theme "))
+            || prefix.starts_with("/theme ")
+            || prefix.starts_with("/send-mode ")
+            || prefix.starts_with("/project-config "))
             && prefix.matches(' ').count() == 1
         {
             let query: String = chars[1..cur].iter().collect();
@@ -127,10 +129,13 @@ const BUILTIN_COMMANDS: &[(&str, &str)] = &[
     ),
     ("/queue", "Отправка во время ответа: Queue (в очередь)"),
     ("/send-mode", "Переключить Send Immediately / Queue (Alt+I)"),
+    ("/send-mode queue", "Ставить сообщения в очередь"),
+    ("/send-mode immediate", "Отправлять сообщения сразу (steer)"),
     ("/plan-confirm", "Вкл/выкл подтверждение плана оркестратора"),
     ("/usage", "Лимиты 5ч и 7д для ChatGPT и Gemini"),
     ("/bash", "Режим BASH (!) — запуск shell-команд"),
     ("/img", "Прикрепить фото (буфер или путь)"),
+    ("/img clear", "Очистить прикреплённые изображения"),
     ("/find", "Поиск текста по текущему чату (Ctrl+F)"),
     ("/export", "Экспорт переписки в Markdown [путь]"),
     ("/fork", "Создать ответвление текущего чата [имя]"),
@@ -139,6 +144,9 @@ const BUILTIN_COMMANDS: &[(&str, &str)] = &[
         "/project-config",
         "Создать/обновить .duo.toml в папке проекта",
     ),
+    ("/project-config init", "Создать шаблон .duo.toml"),
+    ("/project-config reload", "Перечитать .duo.toml"),
+    ("/project-config status", "Показать статус .duo.toml"),
     ("/keys", "Справка по клавишам и настройка хоткеев (? / F1)"),
     (
         "/settings",
@@ -522,6 +530,23 @@ mod tests {
         let cmd_matches = complete_commands("mode sa", &[]);
         assert_eq!(cmd_matches.len(), 1);
         assert_eq!(cmd_matches[0].insert, "/mode safe");
+
+        assert_eq!(
+            detect_token_at_cursor("/send-mode im", 13, 0),
+            Some((CompletionKind::Command, 0, "send-mode im".to_string()))
+        );
+        assert_eq!(
+            detect_token_at_cursor("/project-config re", 18, 0),
+            Some((CompletionKind::Command, 0, "project-config re".to_string()))
+        );
+        assert_eq!(
+            complete_commands("send-mode im", &[])[0].insert,
+            "/send-mode immediate"
+        );
+        assert_eq!(
+            complete_commands("project-config re", &[])[0].insert,
+            "/project-config reload"
+        );
 
         let base = std::env::temp_dir().join(format!("duo_skill_test_{}", uuid::Uuid::new_v4()));
         let skill_dir = base.join(".agents/skills/demo-proj-skill");

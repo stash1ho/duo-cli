@@ -10,7 +10,7 @@ use super::fixtures::make_test_app;
 
 #[test]
 fn test_extract_at_images_filters_existing_image_files() {
-    let tmp = std::env::temp_dir().join("duo_img_test");
+    let tmp = std::env::temp_dir().join(format!("duo_img_test_{}", uuid::Uuid::new_v4()));
     let _ = fs::create_dir_all(&tmp);
     let img = tmp.join("screen.PNG");
     let txt = tmp.join("notes.txt");

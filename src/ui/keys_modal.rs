@@ -76,6 +76,104 @@ pub struct KeysModalState {
     pub original_custom: Option<HashMap<String, String>>,
 }
 
+const SHORTCUT_ITEMS: &[(&str, &str)] = &[
+    ("Shift+Tab", "Переключить режим (Gemini / GPT / Orch)"),
+    (
+        "Ctrl+O",
+        "Направление оркестратора (Gemini→GPT / GPT→Gemini)",
+    ),
+    ("Ctrl+S", "Режим защиты (Plan / Safe / Auto)"),
+    (
+        "Ctrl+P / F2 / Alt+M",
+        "Выбор моделей и уровня effort (/model)",
+    ),
+    ("Ctrl+M", "Алиас выбора моделей (/model)"),
+    ("Ctrl+H / Ctrl+R", "Список чатов и управление ими (/chats)"),
+    ("Ctrl+N", "Создать новый чат (/new)"),
+    ("Ctrl+F", "Поиск по текущему чату (в профиле Standard)"),
+    ("Ctrl+/", "Поиск по текущему чату (во всех профилях)"),
+    ("n / N / F3", "Следующее / предыдущее совпадение поиска"),
+    ("Ctrl+D", "Открыть diff-просмотрщик правок (/diff)"),
+    ("Ctrl+T", "Развернуть/свернуть детали и diff инструментов"),
+    ("Ctrl+G", "Развернуть/свернуть панель шагов (tasks)"),
+    ("Ctrl+A / E", "В начало / конец строки (Readline)"),
+    (
+        "Ctrl+W / U / K",
+        "Удалить слово / до начала / до конца строки",
+    ),
+    ("F4", "Открыть настройки duo (/settings)"),
+    ("F1 / ?", "Открыть эту справку (/keys)"),
+    ("Ctrl+Shift+C / ЛКМ", "Выделить мышью и скопировать текст"),
+    (
+        "Ctrl+Shift+V / Ctrl+V",
+        "Вставить текст или изображение из буфера",
+    ),
+    (
+        "Ctrl+Click по блоку",
+        "Скопировать блок кода или bash в буфер",
+    ),
+    ("Ctrl+Y", "Скопировать последний ответ ассистента"),
+    (
+        "\\ + Enter / Shift+Enter",
+        "Перенос строки без отправки запроса",
+    ),
+    ("Alt+↑", "Вернуть запрос из очереди обратно в ввод"),
+    (
+        "Alt+I",
+        "Переключить режим отправки: Send Immediately / Queue",
+    ),
+    (
+        "PageUp / PageDown",
+        "Прокрутка ленты на страницу вверх/вниз",
+    ),
+    ("Esc", "Остановить агента / сбросить выделение / вниз"),
+    ("Ctrl+Q", "Выйти из duo"),
+];
+
+const COMMAND_ITEMS: &[(&str, &str)] = &[
+    ("/gemini", "Переключиться на Gemini (agy)"),
+    ("/gpt", "Переключиться на GPT (codex)"),
+    (
+        "/orch [gemini|gpt]",
+        "Режим оркестратора и выбор направления",
+    ),
+    ("/mode [plan|safe|auto]", "Сменить режим защиты"),
+    ("/find <текст>", "Поиск по сообщениям текущего чата"),
+    (
+        "/chats",
+        "История чатов (F2: имя, Ctrl+P: pin, Del: удалить)",
+    ),
+    ("/export [путь.md]", "Экспорт переписки в Markdown"),
+    ("/fork [название]", "Создать ответвление текущего чата"),
+    ("/diff", "Просмотр diff изменений текущей сессии и git"),
+    (
+        "/project-config",
+        "Создать/перезагрузить .duo.toml в папке проекта",
+    ),
+    ("/settings", "Настройки запуска, режимов и поведения (F4)"),
+    (
+        "/send-mode [queue|imm]",
+        "Режим отправки во время ответа (Queue / Send Immediately)",
+    ),
+    (
+        "/immediate",
+        "Отправлять сообщения сразу (Send Immediately)",
+    ),
+    ("/queue", "Ставить сообщения в очередь (Queue)"),
+    ("/plan-confirm", "Вкл/выкл подтверждение плана оркестратора"),
+    ("/img [путь|clear]", "Прикрепить или очистить изображения"),
+    ("/theme", "Настройка цветов, блоков Markdown и раскладки UI"),
+    ("/model", "Выбор моделей Gemini / GPT и effort"),
+    ("/usage", "Лимиты 5h/7d для Codex и Antigravity"),
+    ("/tasks", "Показать/свернуть чеклист шагов"),
+    ("/bash / !cmd", "Запуск команды в shell"),
+    ("/new", "Создать новый чат"),
+    ("/clear", "Очистить текущий чат"),
+    ("/keys", "Эта справка и переназначение клавиш"),
+    ("/help", "Краткая справка по slash-командам в ленте"),
+    ("/quit", "Выйти из duo"),
+];
+
 impl KeysModalState {
     pub fn open_with(&mut self, cfg: &AppConfig) {
         self.open = true;
@@ -96,6 +194,25 @@ impl KeysModalState {
         1 + BINDABLE_ACTIONS.len()
     }
 
+    fn current_max_scroll(&self) -> usize {
+        match self.active_tab {
+            KeysTab::Shortcuts => SHORTCUT_ITEMS.len().saturating_sub(1),
+            KeysTab::Commands => COMMAND_ITEMS.len().saturating_sub(1),
+            KeysTab::Customize => 0,
+        }
+    }
+
+    pub fn scroll_up(&mut self, step: usize) {
+        self.scroll = self.scroll.saturating_sub(step);
+    }
+
+    pub fn scroll_down(&mut self, step: usize) {
+        self.scroll = self
+            .scroll
+            .saturating_add(step)
+            .min(self.current_max_scroll());
+    }
+
     pub fn move_up(&mut self) {
         match self.active_tab {
             KeysTab::Customize => {
@@ -106,9 +223,7 @@ impl KeysModalState {
                     self.selected - 1
                 };
             }
-            _ => {
-                self.scroll = self.scroll.saturating_sub(1);
-            }
+            _ => self.scroll_up(1),
         }
     }
 
@@ -117,9 +232,7 @@ impl KeysModalState {
             KeysTab::Customize => {
                 self.selected = (self.selected + 1) % Self::customize_len();
             }
-            _ => {
-                self.scroll = self.scroll.saturating_add(1);
-            }
+            _ => self.scroll_down(1),
         }
     }
 
@@ -188,6 +301,38 @@ pub fn parse_key_combo(combo: &str) -> Option<(KeyModifiers, KeyCode)> {
     None
 }
 
+fn ru_to_latin(c: char) -> char {
+    match c.to_lowercase().next().unwrap_or(c) {
+        'й' => 'q',
+        'ц' => 'w',
+        'у' => 'e',
+        'к' => 'r',
+        'е' => 't',
+        'н' => 'y',
+        'г' => 'u',
+        'ш' => 'i',
+        'щ' => 'o',
+        'з' => 'p',
+        'ф' => 'a',
+        'ы' => 's',
+        'в' => 'd',
+        'а' => 'f',
+        'п' => 'g',
+        'р' => 'h',
+        'о' => 'j',
+        'л' => 'k',
+        'д' => 'l',
+        'я' => 'z',
+        'ч' => 'x',
+        'с' => 'c',
+        'м' => 'v',
+        'и' => 'b',
+        'т' => 'n',
+        'ь' => 'm',
+        other => other,
+    }
+}
+
 pub fn match_custom_action(
     key: KeyEvent,
     custom: &HashMap<String, String>,
@@ -202,13 +347,15 @@ pub fn match_custom_action(
         let Some((req_mod, req_code)) = parse_key_combo(combo) else {
             continue;
         };
+        if key.modifiers != req_mod {
+            continue;
+        }
         match (req_code, key.code) {
             (KeyCode::F(a), KeyCode::F(b)) if a == b => return Some(*action_id),
-            (KeyCode::Char(target_c), KeyCode::Char(pressed_c)) => {
-                let norm = pressed_c.to_ascii_lowercase();
-                if key.modifiers.contains(req_mod) && norm == target_c {
-                    return Some(*action_id);
-                }
+            (KeyCode::Char(target_c), KeyCode::Char(pressed_c))
+                if ru_to_latin(pressed_c) == target_c =>
+            {
+                return Some(*action_id);
             }
             _ => {}
         }
@@ -279,49 +426,7 @@ pub fn render_keys_modal(f: &mut Frame, state: &KeysModalState, cfg: &AppConfig,
     let visible_h = chunks[1].height as usize;
     match state.active_tab {
         KeysTab::Shortcuts => {
-            let items: &[(&str, &str)] = &[
-                ("Shift+Tab", "Переключить режим (Gemini / GPT / Orch)"),
-                (
-                    "Ctrl+O",
-                    "Направление оркестратора (Gemini→GPT / GPT→Gemini)",
-                ),
-                ("Ctrl+S", "Режим защиты (Plan / Safe / Auto)"),
-                ("Ctrl+P / F2", "Выбор моделей и уровня effort (/model)"),
-                ("Ctrl+H / Ctrl+R", "Список чатов и управление ими (/chats)"),
-                ("Ctrl+N", "Создать новый чат (/new)"),
-                ("Ctrl+F", "Поиск по текущему чату (в профиле Standard)"),
-                ("Ctrl+D", "Открыть diff-просмотрщик правок (/diff)"),
-                ("Ctrl+T", "Развернуть/свернуть детали и diff инструментов"),
-                ("Ctrl+G", "Развернуть/свернуть панель шагов (tasks)"),
-                ("F4", "Открыть настройки duo (/settings)"),
-                ("F1 / ?", "Открыть эту справку (/keys)"),
-                ("Ctrl+Shift+C / ЛКМ", "Выделить мышью и скопировать текст"),
-                (
-                    "Ctrl+Shift+V / Ctrl+V",
-                    "Вставить текст или изображение из буфера",
-                ),
-                (
-                    "Ctrl+Click по блоку",
-                    "Скопировать блок кода или bash в буфер",
-                ),
-                ("Ctrl+Y", "Скопировать последний ответ ассистента"),
-                (
-                    "\\ + Enter / Shift+Enter",
-                    "Перенос строки без отправки запроса",
-                ),
-                ("Alt+↑", "Вернуть запрос из очереди обратно в ввод"),
-                (
-                    "Alt+I",
-                    "Переключить режим отправки: Send Immediately / Queue",
-                ),
-                (
-                    "PageUp / PageDown",
-                    "Прокрутка ленты на страницу вверх/вниз",
-                ),
-                ("Esc", "Остановить агента / сбросить выделение / вниз"),
-                ("Ctrl+Q", "Выйти из duo"),
-            ];
-            let rows: Vec<Line<'static>> = items
+            let rows: Vec<Line<'static>> = SHORTCUT_ITEMS
                 .iter()
                 .map(|(k, d)| {
                     Line::from(vec![
@@ -340,32 +445,7 @@ pub fn render_keys_modal(f: &mut Frame, state: &KeysModalState, cfg: &AppConfig,
             f.render_widget(Paragraph::new(slice), chunks[1]);
         }
         KeysTab::Commands => {
-            let cmds: &[(&str, &str)] = &[
-                ("/find <текст>", "Поиск по сообщениям текущего чата"),
-                (
-                    "/chats",
-                    "История чатов (F2: имя, Ctrl+P: pin, Del: удалить)",
-                ),
-                ("/export [путь.md]", "Экспорт переписки в Markdown"),
-                ("/fork [название]", "Создать ответвление текущего чата"),
-                ("/diff", "Просмотр diff изменений текущей сессии и git"),
-                (
-                    "/project-config",
-                    "Создать/перезагрузить .duo.toml в папке проекта",
-                ),
-                ("/settings", "Настройки запуска, режимов и поведения (F4)"),
-                (
-                    "/send-mode [queue|imm]",
-                    "Режим отправки во время ответа (Queue / Send Immediately)",
-                ),
-                ("/theme", "Настройка цветов, блоков Markdown и раскладки UI"),
-                ("/model", "Выбор моделей Gemini / GPT и effort"),
-                ("/usage", "Лимиты 5h/7d для Codex и Antigravity"),
-                ("/tasks", "Показать/скрыть чеклист шагов"),
-                ("/bash / !cmd", "Запуск команды в shell"),
-                ("/keys", "Эта справка и переназначение клавиш"),
-            ];
-            let rows: Vec<Line<'static>> = cmds
+            let rows: Vec<Line<'static>> = COMMAND_ITEMS
                 .iter()
                 .map(|(c, d)| {
                     Line::from(vec![
@@ -494,5 +574,45 @@ mod tests {
             ),
             Some("diff")
         );
+        // Exact modifiers required: Shift+F3 and Ctrl+Shift+K must not match.
+        assert_eq!(
+            match_custom_action(KeyEvent::new(KeyCode::F(3), KeyModifiers::SHIFT), &custom),
+            None
+        );
+        assert_eq!(
+            match_custom_action(
+                KeyEvent::new(
+                    KeyCode::Char('k'),
+                    KeyModifiers::CONTROL | KeyModifiers::SHIFT
+                ),
+                &custom
+            ),
+            None
+        );
+        // Russian layout maps 'л' -> 'k'.
+        assert_eq!(
+            match_custom_action(
+                KeyEvent::new(KeyCode::Char('л'), KeyModifiers::CONTROL),
+                &custom
+            ),
+            Some("diff")
+        );
+    }
+
+    #[test]
+    fn test_keys_modal_scroll_clamping() {
+        let mut st = KeysModalState::default();
+        st.scroll_down(999);
+        assert_eq!(st.scroll, SHORTCUT_ITEMS.len() - 1);
+        st.scroll_up(999);
+        assert_eq!(st.scroll, 0);
+
+        st.set_tab(KeysTab::Commands);
+        st.scroll_down(999);
+        assert_eq!(st.scroll, COMMAND_ITEMS.len() - 1);
+
+        st.set_tab(KeysTab::Customize);
+        st.scroll_down(10);
+        assert_eq!(st.scroll, 0);
     }
 }

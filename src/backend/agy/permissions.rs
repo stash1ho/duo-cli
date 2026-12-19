@@ -1,10 +1,10 @@
 use super::SERVER;
 use crate::backend::agy::tools::parse_acp_tool_summary;
-use crate::backend::shared::rpc::write_rpc;
+use crate::backend::shared::rpc::{request_ui_response, RpcUiCtx};
 use crate::types::{AgentKind, BackendEvent, PermissionOption, PermissionRequest};
 use serde_json::{json, Value};
 use tokio::process::ChildStdin;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, watch};
 
 pub(super) async fn permission_response(
     v: &Value,
@@ -53,54 +53,31 @@ pub(super) async fn permission_response(
         });
     }
 
-    if *cancel_rx.borrow() {
-        let _ = write_rpc(
-            SERVER,
+    let cancel_rpc = json!({
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "result": { "outcome": { "outcome": "cancelled" } }
+    });
+    let decision = request_ui_response(
+        RpcUiCtx {
+            server: SERVER,
+            tx,
+            cancel_rx,
             stdin,
-            &json!({
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": { "outcome": { "outcome": "cancelled" } }
-            }),
-        )
-        .await;
-        let _ = child.kill().await;
-        let _ = tx.send(BackendEvent::Error(
-            "Остановлено пользователем (Esc)".to_string(),
-        ));
-        return None;
-    }
-
-    let (resp_tx, mut resp_rx) = oneshot::channel();
-    let _ = tx.send(BackendEvent::RequestPermission(PermissionRequest {
-        agent: AgentKind::Gemini,
-        title,
-        detail,
-        options,
-        responder: resp_tx,
-    }));
-
-    let decision = tokio::select! {
-        r = &mut resp_rx => r.ok().flatten(),
-        changed = cancel_rx.changed() => {
-            if changed.is_ok() && *cancel_rx.borrow() {
-                let _ = write_rpc(
-                    SERVER,
-                    stdin,
-                    &json!({
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "result": { "outcome": { "outcome": "cancelled" } }
-                    }),
-                )
-                .await;
-                let _ = child.kill().await;
-                let _ = tx.send(BackendEvent::Error("Остановлено пользователем (Esc)".to_string()));
-                return None;
-            }
-            resp_rx.await.ok().flatten()
-        }
-    };
+            child,
+        },
+        cancel_rpc,
+        |responder| {
+            BackendEvent::RequestPermission(PermissionRequest {
+                agent: AgentKind::Gemini,
+                title,
+                detail,
+                options,
+                responder,
+            })
+        },
+    )
+    .await?;
 
     let rpc_resp = match decision {
         Some(option_id) => json!({

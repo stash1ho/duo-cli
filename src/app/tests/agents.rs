@@ -327,3 +327,62 @@ fn quotas_loaded_preserves_live_session_and_newer_rate_limits() {
     assert_eq!(app.quota.agy_5h_tokens, 9000);
     assert_eq!(app.quota.agy_5h_turns, 4);
 }
+
+#[tokio::test]
+async fn queue_fifo_bash_and_alt_up_pop_behavior() {
+    use crate::app::state::{ActivePlanConfirmOverlay, QueuedPrompt};
+    use tokio::sync::oneshot;
+
+    let mut app = make_test_app();
+    app.agent.queued_prompts.push_back(QueuedPrompt {
+        text: "echo first".into(),
+        images: Vec::new(),
+        bash: true,
+    });
+    app.agent.queued_prompts.push_back(QueuedPrompt {
+        text: "second".into(),
+        images: Vec::new(),
+        bash: false,
+    });
+    app.agent.queued_prompts.push_back(QueuedPrompt {
+        text: "third".into(),
+        images: vec!["/tmp/img.png".into()],
+        bash: false,
+    });
+
+    // Non-empty input refuses Alt+Up pop.
+    app.insert_str("draft");
+    assert!(!app.pop_queued_to_input());
+    assert_eq!(app.agent.queued_prompts.len(), 3);
+
+    // Empty input pops LIFO restoring attached images.
+    app.input.lines = vec![String::new()];
+    app.input.cursor_row = 0;
+    app.input.cursor_col = 0;
+    assert!(app.pop_queued_to_input());
+    assert_eq!(app.input.lines, vec!["third"]);
+    assert_eq!(app.input.pending_images, vec!["/tmp/img.png"]);
+    assert_eq!(app.agent.queued_prompts.len(), 2);
+
+    // Busy state and open prompt overlays block FIFO dispatch.
+    app.agent.busy_label = Some("busy".into());
+    app.maybe_dispatch_queued_prompt();
+    assert_eq!(app.agent.queued_prompts.len(), 2);
+
+    app.agent.busy_label = None;
+    let (ptx, _prx) = oneshot::channel();
+    app.modals.active_plan_confirm = Some(ActivePlanConfirmOverlay {
+        responder: ptx,
+        selected: 0,
+        typing_revision: false,
+        revision_buf: String::new(),
+    });
+    app.maybe_dispatch_queued_prompt();
+    assert_eq!(app.agent.queued_prompts.len(), 2);
+
+    // Once idle with no overlay, front bash item is popped FIFO and started.
+    app.modals.active_plan_confirm = None;
+    app.maybe_dispatch_queued_prompt();
+    assert_eq!(app.agent.queued_prompts.len(), 1);
+    assert_eq!(app.agent.queued_prompts[0].text, "second");
+}

@@ -337,3 +337,123 @@ fn mouse_move_left_margin_redraws_only_on_dot_hover_change() {
     assert!(!app.needs_redraw);
     assert_eq!(app.viewport.hovered_dot, None);
 }
+
+#[test]
+fn resize_event_and_mouse_scroll_click_drag_behavior() {
+    use crossterm::event::MouseButton;
+
+    let mut app = make_test_app();
+    app.needs_redraw = false;
+    app.handle_term_event(Event::Resize(120, 40));
+    assert!(app.needs_redraw);
+
+    // Wheel scroll updates open diff_modal, keys_modal (clamped), and usage_modal.
+    let scroll_ev = |kind| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: 10,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    app.modals.diff_modal.open = true;
+    app.modals.diff_modal.scroll = 0;
+    app.handle_term_event(scroll_ev(MouseEventKind::ScrollDown));
+    assert_eq!(app.modals.diff_modal.scroll, 3);
+    app.handle_term_event(scroll_ev(MouseEventKind::ScrollUp));
+    assert_eq!(app.modals.diff_modal.scroll, 0);
+    app.modals.diff_modal.open = false;
+
+    app.modals.keys_modal.open = true;
+    app.modals.keys_modal.scroll = 999;
+    app.handle_term_event(scroll_ev(MouseEventKind::ScrollDown));
+    assert!(app.modals.keys_modal.scroll < 999);
+    app.modals.keys_modal.open = false;
+
+    app.modals.usage_modal.open = true;
+    app.modals.usage_modal.scroll = 0;
+    app.handle_term_event(scroll_ev(MouseEventKind::ScrollDown));
+    assert_eq!(app.modals.usage_modal.scroll, 2);
+    app.modals.usage_modal.open = false;
+
+    // Left-click on bottom_bar jumps back to bottom.
+    app.scroll.anchor_top = Some(5);
+    app.scroll.max = 50;
+    app.scroll.bottom_bar = Some(Rect::new(10, 20, 15, 1));
+    app.handle_term_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 12,
+        row: 20,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert!(app.scroll.anchor_top.is_none());
+    app.scroll.bottom_bar = None;
+
+    // Left-click on copy button copies block text.
+    app.viewport.copy_blocks.push(ScreenCopyBlock {
+        y_start: 2,
+        y_end: 6,
+        btn_y: 2,
+        btn_x_start: 20,
+        btn_x_end: 32,
+        text: "let x = 42;".into(),
+        label: "код",
+    });
+    app.handle_term_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 22,
+        row: 2,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert_eq!(app.notice.as_deref(), Some("Скопирован блок (код)"));
+
+    // Drag selection + release respects auto_copy_selection flag.
+    app.viewport.feed_rect = Rect::new(1, 0, 40, 10);
+    app.viewport.feed_rows = vec![crate::ui::SelectableRow {
+        text: "selected sample".into(),
+        ..Default::default()
+    }];
+    app.config.auto_copy_selection = false;
+    app.handle_term_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 1,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    }));
+    app.handle_term_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Drag(MouseButton::Left),
+        column: 8,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    }));
+    app.handle_term_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        column: 8,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert!(app.selection.mouse.is_some());
+    assert!(!app.selection.mouse.unwrap().active);
+
+    app.config.auto_copy_selection = true;
+    app.handle_term_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 1,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    }));
+    app.handle_term_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Drag(MouseButton::Left),
+        column: 8,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    }));
+    app.handle_term_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        column: 8,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert!(app.selection.mouse.is_none());
+    assert_eq!(app.notice.as_deref(), Some("Выделенный текст скопирован"));
+}

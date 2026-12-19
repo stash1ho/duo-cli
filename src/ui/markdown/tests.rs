@@ -15,6 +15,36 @@ fn test_markdown_headings_and_fenced_blocks() {
     let md = "# Заголовок\nТекст с **жирным** и `кодом`\n```rust\nfn main() {}\n```";
     let rendered = render_markdown(md, 60, &theme);
     assert!(rendered.len() >= 5);
+
+    let full: Vec<String> = rendered.iter().map(line_text).collect();
+    let joined = full.join("\n");
+    assert!(joined.contains("Заголовок"), "missing heading: {joined}");
+    assert!(joined.contains("жирным"), "missing bold word: {joined}");
+    assert!(joined.contains("кодом"), "missing inline code: {joined}");
+    assert!(
+        joined.contains("fn main() {}"),
+        "missing code block: {joined}"
+    );
+
+    let has_bold_heading = rendered.iter().any(|l| {
+        l.spans.iter().any(|s| {
+            s.content.contains("Заголовок") && s.style.add_modifier.contains(Modifier::BOLD)
+        })
+    });
+    assert!(has_bold_heading, "heading span must be bold");
+    let has_bold_inline = rendered.iter().any(|l| {
+        l.spans
+            .iter()
+            .any(|s| s.content.contains("жирным") && s.style.add_modifier.contains(Modifier::BOLD))
+    });
+    assert!(has_bold_inline, "bold inline span must be bold");
+    let code_fg = theme.c(&theme.code_fg);
+    let has_code_style = rendered.iter().any(|l| {
+        l.spans
+            .iter()
+            .any(|s| s.content.contains("fn main() {}") && s.style.fg == Some(code_fg))
+    });
+    assert!(has_code_style, "fenced code span must use code_fg");
 }
 
 #[test]

@@ -9,7 +9,7 @@
 [![CI](https://github.com/stash1ho/duo-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/stash1ho/duo-cli/actions/workflows/ci.yml)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)
 ![Ratatui](https://img.shields.io/badge/TUI-Ratatui%200.29-1f6feb)
-![Tests](https://img.shields.io/badge/tests-113%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-145%20passing-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [Возможности](#ключевые-возможности) · [Быстрый старт](#быстрый-старт) · [Архитектура](#архитектура) · [Управление](#управление) · [Конфигурация](#конфигурация) · [Тесты](#тестирование-и-ci)
@@ -98,7 +98,7 @@ flowchart TB
 | [`src/store/`](src/store/) | Чтение/нормализация локальных чатов `agy`/`codex` и сохранение `[MIX]` |
 | [`src/sanitize/`](src/sanitize/) | Потоковая очистка служебных тегов, скрытых рассуждений и цитат |
 | [`src/quota.rs`](src/quota.rs) | Чтение 5h/7d квот Codex и статистики AGY |
-| [`src/config.rs`](src/config.rs), [`src/config/`](src/config/), [`src/theme.rs`](src/theme.rs) | Загрузка `config.toml`, проектного `.duo.toml` и тем `theme.toml` |
+| [`src/config/`](src/config/), [`src/theme.rs`](src/theme.rs) | Загрузка `config.toml`, проектного `.duo.toml` и тем `theme.toml` |
 | [`src/ui/`](src/ui/) | Markdown/ссылки, список чатов, diff-вьюер, пикеры моделей/тем и модальные окна |
 
 ## Управление
@@ -112,26 +112,37 @@ flowchart TB
 | `Tab` | Автоподстановка `/` команд или `@` файлов |
 | `Ctrl+O` | Сменить направление оркестратора (`Gemini → GPT` ↔ `GPT → Gemini`) |
 | `Ctrl+S` | Сменить режим безопасности (`Plan` → `Safe` → `Auto`) |
-| `Ctrl+H` | Открыть единую историю чатов (`[AGY]`, `[GPT]`, `[MIX]`) |
-| `Ctrl+P` / `F2` / `Alt+M` | Выбор моделей и уровня `effort` |
-| `Ctrl+F` (`n` / `N`) | Поиск по текущему диалогу и переход по совпадениям |
+| `Ctrl+H` / `Ctrl+R` | Открыть единую историю чатов (`[AGY]`, `[GPT]`, `[MIX]`) |
+| `Ctrl+P` / `Ctrl+M` / `F2` / `Alt+M` | Выбор моделей и уровня `effort` |
+| `Ctrl+F` / `Ctrl+/` (`n` / `N` / `F3`) | Поиск по текущему диалогу и переход по совпадениям (`Tab` выходит из ввода) |
+| `Ctrl+D` | Открыть diff-просмотрщик (`c` копирует текущий diff) |
 | `Ctrl+T` | Свернуть / развернуть блоки вызовов инструментов |
+| `Ctrl+G` | Свернуть / развернуть панель шагов (tasks) |
+| `Ctrl+Y` | Скопировать последний ответ ассистента |
+| `Alt+I` | Режим отправки во время ответа (`Send Immediately` / `Queue`) |
+| `Alt+↑` | Вернуть последний запрос из очереди в поле ввода |
 | `Ctrl+N` | Новый чат |
-| `?` | Интерактивная справка по горячим клавишам и командам |
+| `F4` | Открыть окно настроек |
+| `F1` / `?` | Интерактивная справка по горячим клавишам и командам |
 | `Esc` | Остановить текущий ответ / оркестрацию или закрыть окно |
-| `Ctrl+C` / `Ctrl+Q` | Выход из `duo` |
+| `Ctrl+C` / `Ctrl+Q` | Выход из `duo` (`Ctrl+C` сначала копирует активное выделение) |
 | `PageUp` / `PageDown` / Мышь | Плавная прокрутка истории |
 
 ### Slash-команды
 
 | Команда | Назначение |
 | --- | --- |
-| `/gemini`, `/gpt`, `/orch` | Переключить активный режим |
+| `/gemini`, `/gpt`, `/orch [gemini\|gpt]` | Переключить активный режим и направление оркестратора |
+| `/mode [plan\|safe\|auto]` | Сменить режим безопасности |
+| `/send-mode [queue\|immediate]`, `/immediate`, `/queue` | Настроить отправку во время активного ответа |
+| `/plan-confirm` | Вкл/выкл подтверждение плана оркестратора |
+| `/project-config [status\|init\|reload]` | Управление локальным `.duo.toml` |
+| `/img [путь\|clear]` | Прикрепить или очистить изображения |
 | `/chats` | Единая история (фильтры по папке/модели, pin/rename/delete) |
 | `/model`, `/theme`, `/settings` | Выбор моделей, темы и интерактивные настройки (4 вкладки) |
 | `/diff`, `/find`, `/tasks` | Просмотр diff, поиск по чату, панель задач |
 | `/usage`, `/keys`, `/help` | Квоты и статистика, справка по клавишам |
-| `/fork`, `/export [путь]`, `/new`, `/clear` | Ветвление, экспорт в Markdown, сброс или новый чат |
+| `/fork [имя]`, `/export [путь]`, `/new`, `/clear`, `/quit` | Ветвление, экспорт в Markdown, сброс, новый чат или выход |
 | `/bash` | Выполнение shell-команд (также через `! <cmd>`) |
 
 ## Конфигурация
@@ -154,8 +165,8 @@ flowchart TB
 cargo test --all-targets
 ```
 
-- **113 тестов на Unix** покрывают очистку вывода (`sanitize/`), парсинг сессий (`store/`), рендеринг markdown/ссылок (`ui/markdown/`), фильтрацию списка чатов (`ui/chat_list.rs`), выбор моделей (`ui/model_picker/`), кадры Ratatui, обмен с локальными имитаторами CLI и полный цикл оркестрации.
-- **GitHub Actions CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) запускает `cargo check --all-targets`, `cargo test --all-targets` и `cargo clippy --all-targets` на каждый push в `main` и pull request.
+- **145 тестов на Unix** покрывают очистку вывода (`sanitize/`), парсинг сессий (`store/`), рендеринг markdown/ссылок (`ui/markdown/`), кеш ленты (`ui/cache.rs`, `ui/tests.rs`), фильтрацию списка чатов (`ui/chat_list.rs`), выбор моделей (`ui/model_picker/`), модалы и оверлеи (`app/tests/`), кадры Ratatui, сценарии steer/cancel/permission с локальными имитаторами CLI и полный цикл оркестрации.
+- **GitHub Actions CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) запускает `cargo fmt --all -- --check`, `cargo check --locked --all-targets`, `cargo test --locked --all-targets`, `cargo clippy --locked --all-targets -- -D warnings` и `cargo build --locked --release` на каждый push в `main` и pull request.
 
 ## Лицензия
 

@@ -61,9 +61,13 @@ OPTIONS:\n  --dir <PATH>               Working directory for agents (default: cu
                 println!("duo {}", env!("CARGO_PKG_VERSION"));
                 return Err(0);
             }
-            "--dir" => {
-                out.dir = args.next();
-            }
+            "--dir" => match args.next() {
+                Some(d) => out.dir = Some(d),
+                None => {
+                    eprintln!("Missing value for --dir. Use --help.");
+                    return Err(1);
+                }
+            },
             "-c" | "--continue" => {
                 out.continue_last = true;
             }
@@ -74,16 +78,25 @@ OPTIONS:\n  --dir <PATH>               Working directory for agents (default: cu
                     out.open_history = true;
                 }
             }
-            "--mode" => {
-                if let Some(m) = args.next() {
-                    out.mode = match m.to_ascii_lowercase().as_str() {
-                        "gemini" | "agy" => Some(ChatMode::Gemini),
-                        "gpt" | "codex" => Some(ChatMode::Gpt),
-                        "orch" | "orchestrator" => Some(ChatMode::Orch),
-                        _ => None,
-                    };
+            "--mode" => match args.next() {
+                Some(m) => {
+                    out.mode = Some(match m.to_ascii_lowercase().as_str() {
+                        "gemini" | "agy" => ChatMode::Gemini,
+                        "gpt" | "codex" => ChatMode::Gpt,
+                        "orch" | "orchestrator" => ChatMode::Orch,
+                        other => {
+                            eprintln!(
+                                "Unknown --mode value: {other}. Expected gemini, gpt, or orch."
+                            );
+                            return Err(1);
+                        }
+                    });
                 }
-            }
+                None => {
+                    eprintln!("Missing value for --mode. Expected gemini, gpt, or orch.");
+                    return Err(1);
+                }
+            },
             other => {
                 eprintln!("Unknown argument: {other}. Use --help.");
                 return Err(1);
@@ -165,5 +178,12 @@ mod tests {
         assert!(r_mode.open_history);
         assert!(r_mode.resume.is_none());
         assert_eq!(r_mode.mode, Some(ChatMode::Gpt));
+    }
+
+    #[test]
+    fn test_parse_cli_rejects_invalid_or_missing_mode_and_dir() {
+        assert_eq!(parse_args_from(["--mode", "invalid"]).err(), Some(1));
+        assert_eq!(parse_args_from(["--mode"]).err(), Some(1));
+        assert_eq!(parse_args_from(["--dir"]).err(), Some(1));
     }
 }

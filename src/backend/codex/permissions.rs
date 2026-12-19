@@ -2,13 +2,13 @@ use super::SERVER;
 use crate::backend::codex::parsing::{
     format_user_input_rpc_response, parse_codex_user_input_questions,
 };
-use crate::backend::shared::rpc::write_rpc;
+use crate::backend::shared::rpc::{request_ui_response, RpcUiCtx};
 use crate::types::{
     truncate_chars, AgentKind, BackendEvent, PermissionOption, PermissionRequest, QuestionRequest,
 };
 use serde_json::{json, Value};
 use tokio::process::ChildStdin;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, watch};
 
 pub(super) async fn server_response(
     v: &Value,
@@ -66,42 +66,26 @@ pub(super) async fn server_response(
             if questions.is_empty() {
                 json!({ "jsonrpc": "2.0", "id": req_id, "result": { "answers": {} } })
             } else {
-                if *cancel_rx.borrow() {
-                    let _ = write_rpc(
-                        SERVER,
+                let cancel_rpc =
+                    json!({ "jsonrpc": "2.0", "id": req_id, "result": { "answers": {} } });
+                let answers = request_ui_response(
+                    RpcUiCtx {
+                        server: SERVER,
+                        tx,
+                        cancel_rx,
                         stdin,
-                        &json!({ "jsonrpc": "2.0", "id": req_id, "result": { "answers": {} } }),
-                    )
-                    .await;
-                    let _ = child.kill().await;
-                    let _ = tx.send(BackendEvent::Error(
-                        "Остановлено пользователем (Esc)".into(),
-                    ));
-                    return None;
-                }
-                let (resp_tx, mut resp_rx) = oneshot::channel();
-                let _ = tx.send(BackendEvent::RequestQuestion(QuestionRequest {
-                    agent: AgentKind::Gpt,
-                    questions,
-                    responder: Some(resp_tx),
-                }));
-                let answers = tokio::select! {
-                    r = &mut resp_rx => r.ok().flatten(),
-                    changed = cancel_rx.changed() => {
-                        if changed.is_ok() && *cancel_rx.borrow() {
-                            let _ = write_rpc(
-                                SERVER,
-                                stdin,
-                                &json!({ "jsonrpc": "2.0", "id": req_id, "result": { "answers": {} } }),
-                            )
-                            .await;
-                            let _ = child.kill().await;
-                            let _ = tx.send(BackendEvent::Error("Остановлено пользователем (Esc)".into()));
-                            return None;
-                        }
-                        resp_rx.await.ok().flatten()
-                    }
-                };
+                        child,
+                    },
+                    cancel_rpc,
+                    |resp_tx| {
+                        BackendEvent::RequestQuestion(QuestionRequest {
+                            agent: AgentKind::Gpt,
+                            questions,
+                            responder: Some(resp_tx),
+                        })
+                    },
+                )
+                .await?;
                 json!({
                     "jsonrpc": "2.0",
                     "id": req_id,
@@ -163,46 +147,27 @@ async fn await_permission_from_ui(
         },
     ];
 
-    if *cancel_rx.borrow() {
-        let _ = write_rpc(
-            SERVER,
+    let cancel_rpc = json!({ "jsonrpc": "2.0", "id": req_id, "result": { "decision": "cancel" } });
+    let chosen = request_ui_response(
+        RpcUiCtx {
+            server: SERVER,
+            tx,
+            cancel_rx,
             stdin,
-            &json!({ "jsonrpc": "2.0", "id": req_id, "result": { "decision": "cancel" } }),
-        )
-        .await;
-        let _ = child.kill().await;
-        let _ = tx.send(BackendEvent::Error(
-            "Остановлено пользователем (Esc)".to_string(),
-        ));
-        return None;
-    }
-
-    let (resp_tx, mut resp_rx) = oneshot::channel();
-    let _ = tx.send(BackendEvent::RequestPermission(PermissionRequest {
-        agent: AgentKind::Gpt,
-        title: title.to_string(),
-        detail,
-        options,
-        responder: resp_tx,
-    }));
-
-    let chosen = tokio::select! {
-        r = &mut resp_rx => r.ok().flatten(),
-        changed = cancel_rx.changed() => {
-            if changed.is_ok() && *cancel_rx.borrow() {
-                let _ = write_rpc(
-                    SERVER,
-                    stdin,
-                    &json!({ "jsonrpc": "2.0", "id": req_id, "result": { "decision": "cancel" } }),
-                )
-                .await;
-                let _ = child.kill().await;
-                let _ = tx.send(BackendEvent::Error("Остановлено пользователем (Esc)".to_string()));
-                return None;
-            }
-            resp_rx.await.ok().flatten()
-        }
-    };
+            child,
+        },
+        cancel_rpc,
+        |responder| {
+            BackendEvent::RequestPermission(PermissionRequest {
+                agent: AgentKind::Gpt,
+                title: title.to_string(),
+                detail,
+                options,
+                responder,
+            })
+        },
+    )
+    .await?;
 
     Some(chosen.unwrap_or_else(|| "decline".to_string()))
 }

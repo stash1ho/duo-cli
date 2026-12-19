@@ -209,6 +209,8 @@ mod tests {
 
     #[test]
     fn test_diff_modal_entry_navigation() {
+        use ratatui::{backend::TestBackend, Terminal};
+
         let mut st = DiffModalState::default();
         st.open_with(vec![
             DiffEntry {
@@ -222,11 +224,33 @@ mod tests {
         ]);
         assert!(st.open);
         assert_eq!(st.selected, 1);
+        st.scroll = 5;
         st.prev_entry();
         assert_eq!(st.selected, 0);
+        assert_eq!(st.scroll, 0);
+        st.scroll = 4;
         st.prev_entry();
         assert_eq!(st.selected, 1);
+        assert_eq!(st.scroll, 0);
+        st.scroll = 3;
         st.next_entry();
         assert_eq!(st.selected, 0);
+        assert_eq!(st.scroll, 0);
+
+        let theme = Theme::default();
+        let mut terminal = Terminal::new(TestBackend::new(90, 28)).unwrap();
+        terminal
+            .draw(|f| render_diff_modal(f, &st, &theme))
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(text.contains("edit a.rs"), "missing entry title: {text}");
+        assert!(text.contains("+a"), "missing added diff line: {text}");
+        assert!(text.contains("-b"), "missing removed diff line: {text}");
     }
 }

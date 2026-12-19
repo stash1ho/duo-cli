@@ -58,7 +58,7 @@ flowchart TD
 | `ui/layout.rs`, `ui/view.rs`, `ui/input/` | Геометрия, контракт кадра, ввод и преобразования координат |
 | `ui/chat_feed/`, `ui/markdown/`, `ui/cache.rs` | Строки сообщений, Markdown, переносы, видимая область и кеш |
 | `backend/mod.rs`, `backend/bash.rs` | Общий вход для агентов, сборка handoff, отдельный запуск shell |
-| `backend/agy/`, `backend/codex/`, `backend/shared/rpc.rs` | Протоколы, настройка сессии, поток, разрешения, общая запись JSON и сбор stderr |
+| `backend/agy/`, `backend/codex/`, `backend/shared/rpc.rs` | Протоколы, настройка сессии, поток, разрешения; общий запуск процесса, чтение/запись RPC, ожидание ответа UI и сбор stderr |
 | `orchestrator/` | Разбор делегации, роли, выполнение фаз и цикл ревью |
 | `store/`, `config/`, `theme.rs` | История, модели, пути, сериализация настроек и темы |
 | `types.rs`, `quota.rs`, `sanitize/` | Общие типы, квоты и очистка собранного текста |

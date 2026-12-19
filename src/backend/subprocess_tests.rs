@@ -1,6 +1,6 @@
 //! Exercise the real child process and channel paths with a scripted stdio peer.
 use super::{run_agent_turn, RunOptions};
-use crate::types::{AgentKind, BackendEvent, SafetyMode};
+use crate::types::{AgentKind, BackendEvent, SafetyMode, SteerMessage};
 use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -256,5 +256,257 @@ sleep 5
     assert!(
         !logged.contains("session/prompt"),
         "unexpected prompt: {logged}"
+    );
+}
+
+fn make_peer_fixture(prefix: &str, script: &str) -> (Fixture, RunOptions) {
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let fixture = Fixture(dir);
+    let peer = fixture.0.join("peer");
+    fs::write(&peer, format!("{INIT}{script}")).unwrap();
+    fs::set_permissions(&peer, fs::Permissions::from_mode(0o700)).unwrap();
+    let opts = RunOptions {
+        bin_path: peer.display().to_string(),
+        workspace: fixture.0.display().to_string(),
+        model: String::new(),
+        effort: String::new(),
+        safety: SafetyMode::Safe,
+        session_id: None,
+        prompt: "init".into(),
+        images: Vec::new(),
+        agy_orch_planner: None,
+    };
+    (fixture, opts)
+}
+
+#[tokio::test]
+async fn codex_steer_applied_and_steer_fallback_on_eof() {
+    // (a) Steer applied cleanly during an active turn.
+    let (fixture, opts) = make_peer_fixture(
+        "duo-codex-steer-ok",
+        r#"
+read_rpc
+read_rpc
+echo '{"id":2,"result":{"thread":{"id":"t1"}}}'
+read_rpc
+echo '{"id":3,"result":{"turn":{"id":"turn1"}}}'
+read_rpc
+echo '{"id":4,"result":{}}'
+echo '{"method":"item/agentMessage/delta","params":{"threadId":"t1","turnId":"turn1","delta":"steered"}}'
+echo '{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"turn1","status":"completed"}}}'
+"#,
+    );
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let (steer_tx, steer_rx) = mpsc::unbounded_channel();
+    let mut sent_once = false;
+    let mut saw_applied = false;
+    let mut saw_done = None;
+    let mut events = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let run = run_agent_turn(AgentKind::Gpt, opts, tx, cancel_rx, steer_rx);
+        let listen = async {
+            while let Some(ev) = rx.recv().await {
+                events.push(format!("{ev:?}"));
+                match ev {
+                    BackendEvent::PromptSent if !sent_once => {
+                        sent_once = true;
+                        let _ = steer_tx.send(SteerMessage {
+                            prompt: "focus".into(),
+                            images: Vec::new(),
+                        });
+                    }
+                    BackendEvent::SteerApplied(_) => saw_applied = true,
+                    BackendEvent::Done { final_text } => saw_done = Some(final_text),
+                    _ => {}
+                }
+            }
+        };
+        tokio::join!(run, listen);
+    })
+    .await
+    .unwrap();
+    let logged = fs::read_to_string(fixture.0.join("requests")).unwrap();
+    assert!(saw_applied, "events={events:?} requests={logged}");
+    assert_eq!(saw_done.as_deref(), Some("steered"));
+    assert!(logged.contains("\"turn/steer\""), "requests: {logged}");
+
+    // (b) Peer closes stdout right after receiving turn/steer -> SteerFallback.
+    let (_fixture2, opts2) = make_peer_fixture(
+        "duo-codex-steer-eof",
+        r#"
+read_rpc
+read_rpc
+echo '{"id":2,"result":{"thread":{"id":"t2"}}}'
+read_rpc
+echo '{"id":3,"result":{"turn":{"id":"turn2"}}}'
+read_rpc
+"#,
+    );
+    let (tx2, mut rx2) = mpsc::unbounded_channel();
+    let (_cancel_tx2, cancel_rx2) = watch::channel(false);
+    let (steer_tx2, steer_rx2) = mpsc::unbounded_channel();
+    let mut fallback = None;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let run = run_agent_turn(AgentKind::Gpt, opts2, tx2, cancel_rx2, steer_rx2);
+        let listen = async {
+            while let Some(ev) = rx2.recv().await {
+                match ev {
+                    BackendEvent::PromptSent => {
+                        let _ = steer_tx2.send(SteerMessage {
+                            prompt: "fallback-text".into(),
+                            images: Vec::new(),
+                        });
+                    }
+                    BackendEvent::SteerFallback(msg) => fallback = Some(msg.prompt),
+                    _ => {}
+                }
+            }
+        };
+        tokio::join!(run, listen);
+    })
+    .await
+    .unwrap();
+    assert_eq!(fallback.as_deref(), Some("fallback-text"));
+}
+
+#[tokio::test]
+async fn agy_steer_settles_and_falls_back_on_eof() {
+    // (a) Cancel settles first prompt, second prompt completes with steered text.
+    let (fixture, opts) = make_peer_fixture(
+        "duo-agy-steer-ok",
+        r#"
+read_rpc
+echo '{"id":2,"result":{"sessionId":"s1"}}'
+read_rpc
+echo '{"id":3,"result":{}}'
+read_rpc
+read_rpc
+echo '{"id":4,"result":{}}'
+read_rpc
+echo '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"agy-steered"}}}}'
+echo '{"id":5,"result":{}}'
+"#,
+    );
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let (steer_tx, steer_rx) = mpsc::unbounded_channel();
+    let mut sent_once = false;
+    let mut saw_applied = false;
+    let mut saw_done = None;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let run = run_agent_turn(AgentKind::Gemini, opts, tx, cancel_rx, steer_rx);
+        let listen = async {
+            while let Some(ev) = rx.recv().await {
+                match ev {
+                    BackendEvent::PromptSent if !sent_once => {
+                        sent_once = true;
+                        let _ = steer_tx.send(SteerMessage {
+                            prompt: "agy-focus".into(),
+                            images: Vec::new(),
+                        });
+                    }
+                    BackendEvent::SteerApplied(_) => saw_applied = true,
+                    BackendEvent::Done { final_text } => saw_done = Some(final_text),
+                    _ => {}
+                }
+            }
+        };
+        tokio::join!(run, listen);
+    })
+    .await
+    .unwrap();
+    assert!(saw_applied);
+    assert_eq!(saw_done.as_deref(), Some("agy-steered"));
+    let logged = fs::read_to_string(fixture.0.join("requests")).unwrap();
+    assert!(logged.contains("\"session/cancel\""), "requests: {logged}");
+    assert!(logged.contains("agy-focus"), "requests: {logged}");
+
+    // (b) Peer exits after session/cancel without settling prompt 4 -> SteerFallback.
+    let (_fixture2, opts2) = make_peer_fixture(
+        "duo-agy-steer-eof",
+        r#"
+read_rpc
+echo '{"id":2,"result":{"sessionId":"s2"}}'
+read_rpc
+echo '{"id":3,"result":{}}'
+read_rpc
+read_rpc
+"#,
+    );
+    let (tx2, mut rx2) = mpsc::unbounded_channel();
+    let (_cancel_tx2, cancel_rx2) = watch::channel(false);
+    let (steer_tx2, steer_rx2) = mpsc::unbounded_channel();
+    let mut fallback = None;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let run = run_agent_turn(AgentKind::Gemini, opts2, tx2, cancel_rx2, steer_rx2);
+        let listen = async {
+            while let Some(ev) = rx2.recv().await {
+                match ev {
+                    BackendEvent::PromptSent => {
+                        let _ = steer_tx2.send(SteerMessage {
+                            prompt: "agy-fallback".into(),
+                            images: Vec::new(),
+                        });
+                    }
+                    BackendEvent::SteerFallback(msg) => fallback = Some(msg.prompt),
+                    _ => {}
+                }
+            }
+        };
+        tokio::join!(run, listen);
+    })
+    .await
+    .unwrap();
+    assert_eq!(fallback.as_deref(), Some("agy-fallback"));
+}
+
+#[tokio::test]
+async fn permission_wait_cancel_sends_cancel_rpc_and_aborts() {
+    let (fixture, opts) = make_peer_fixture(
+        "duo-perm-cancel",
+        r#"
+read_rpc
+read_rpc
+echo '{"id":2,"result":{"thread":{"id":"t1"}}}'
+read_rpc
+echo '{"id":3,"result":{"turn":{"id":"turn1"}}}'
+echo '{"id":42,"method":"item/commandExecution/requestApproval","params":{"command":"fixture"}}'
+read_rpc
+"#,
+    );
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    let (_steer_tx, steer_rx) = mpsc::unbounded_channel();
+    let mut cancel_err = false;
+    let mut held_req = None;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let run = run_agent_turn(AgentKind::Gpt, opts, tx, cancel_rx, steer_rx);
+        let listen = async {
+            while let Some(ev) = rx.recv().await {
+                match ev {
+                    BackendEvent::RequestPermission(req) => {
+                        // Keep the responder alive like the real UI overlay does until Esc cancels.
+                        held_req = Some(req);
+                        let _ = cancel_tx.send(true);
+                    }
+                    BackendEvent::Error(msg) if msg.contains("Esc") => {
+                        cancel_err = true;
+                    }
+                    _ => {}
+                }
+            }
+        };
+        tokio::join!(run, listen);
+    })
+    .await
+    .unwrap();
+    drop(held_req);
+    assert!(cancel_err);
+    let logged = fs::read_to_string(fixture.0.join("requests")).unwrap();
+    assert!(
+        logged.contains("\"decision\":\"cancel\""),
+        "expected cancel RPC in requests: {logged}"
     );
 }

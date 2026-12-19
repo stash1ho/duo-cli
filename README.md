@@ -9,7 +9,7 @@
 [![CI](https://github.com/stash1ho/duo-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/stash1ho/duo-cli/actions/workflows/ci.yml)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)
 ![Ratatui](https://img.shields.io/badge/TUI-Ratatui%200.29-1f6feb)
-![Tests](https://img.shields.io/badge/tests-113%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-145%20passing-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [Features](#key-features) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Controls](#controls) · [Configuration](#configuration) · [Testing](#testing--ci)
@@ -98,7 +98,7 @@ flowchart TB
 | [`src/store/`](src/store/) | Discovery and normalization of local `agy`/`codex` chats plus `[MIX]` persistence |
 | [`src/sanitize/`](src/sanitize/) | Streaming cleanup of internal tags, hidden reasoning, and citation markers |
 | [`src/quota.rs`](src/quota.rs) | 5h/7d Codex quota reader and AGY usage statistics |
-| [`src/config.rs`](src/config.rs), [`src/config/`](src/config/), [`src/theme.rs`](src/theme.rs) | Global (`config.toml`), per-project (`.duo.toml`), and theme (`theme.toml`) loaders |
+| [`src/config/`](src/config/), [`src/theme.rs`](src/theme.rs) | Global (`config.toml`), per-project (`.duo.toml`), and theme (`theme.toml`) loaders |
 | [`src/ui/`](src/ui/) | Markdown/link renderer, chat list, diff viewer, model/theme pickers, and modals |
 
 ## Controls
@@ -112,26 +112,37 @@ flowchart TB
 | `Tab` | Autocomplete `/` commands or `@` file references |
 | `Ctrl+O` | Flip orchestrator direction (`Gemini → GPT` ↔ `GPT → Gemini`) |
 | `Ctrl+S` | Cycle safety mode (`Plan` → `Safe` → `Auto`) |
-| `Ctrl+H` | Open unified chat history (`[AGY]`, `[GPT]`, `[MIX]`) |
-| `Ctrl+P` / `F2` / `Alt+M` | Open model & reasoning effort picker |
-| `Ctrl+F` (`n` / `N`) | Search inside current chat and jump between matches |
+| `Ctrl+H` / `Ctrl+R` | Open unified chat history (`[AGY]`, `[GPT]`, `[MIX]`) |
+| `Ctrl+P` / `Ctrl+M` / `F2` / `Alt+M` | Open model & reasoning effort picker |
+| `Ctrl+F` / `Ctrl+/` (`n` / `N` / `F3`) | Search inside current chat and jump between matches (`Tab` exits typing) |
+| `Ctrl+D` | Open diff viewer (`c` copies current diff) |
 | `Ctrl+T` | Toggle collapsed/expanded tool call blocks |
+| `Ctrl+G` | Toggle task checklist panel |
+| `Ctrl+Y` | Copy last assistant reply |
+| `Alt+I` | Toggle busy send mode (`Send Immediately` / `Queue`) |
+| `Alt+↑` | Pop latest queued prompt back into input |
 | `Ctrl+N` | Start a new conversation |
-| `?` | Open interactive keybindings & commands reference |
+| `F4` | Open settings modal |
+| `F1` / `?` | Open interactive keybindings & commands reference |
 | `Esc` | Stop active generation/orchestration or close modal |
-| `Ctrl+C` / `Ctrl+Q` | Quit `duo` |
+| `Ctrl+C` / `Ctrl+Q` | Quit `duo` (`Ctrl+C` copies active selection first) |
 | `PageUp` / `PageDown` / Mouse | Smooth-scroll chat history |
 
 ### Slash Commands
 
 | Command | Purpose |
 | --- | --- |
-| `/gemini`, `/gpt`, `/orch` | Switch active agent mode |
+| `/gemini`, `/gpt`, `/orch [gemini\|gpt]` | Switch active agent mode and orchestrator direction |
+| `/mode [plan\|safe\|auto]` | Switch safety mode |
+| `/send-mode [queue\|immediate]`, `/immediate`, `/queue` | Control busy send behavior |
+| `/plan-confirm` | Toggle orchestrator plan confirmation |
+| `/project-config [status\|init\|reload]` | Manage project-local `.duo.toml` |
+| `/img [path\|clear]` | Attach or clear pending images |
 | `/chats` | Open unified history (scope & model filters, pin/rename/delete) |
 | `/model`, `/theme`, `/settings` | Pick models, switch theme, or configure all 4 settings tabs |
 | `/diff`, `/find`, `/tasks` | View edited-file diffs, search conversation, toggle task panel |
 | `/usage`, `/keys`, `/help` | Inspect quotas & stats, open keybinding cheatsheet |
-| `/fork`, `/export [path]`, `/new`, `/clear` | Branch chat, export to Markdown, reset or start new session |
+| `/fork [name]`, `/export [path]`, `/new`, `/clear`, `/quit` | Branch chat, export to Markdown, reset, start new session, or quit |
 | `/bash` | Run shell commands inline (also available via `! <cmd>`) |
 
 ## Configuration
@@ -154,8 +165,8 @@ flowchart TB
 cargo test --all-targets
 ```
 
-- **113 tests on Unix** covering output sanitization (`sanitize/`), session store parsing (`store/`), markdown & link rendering (`ui/markdown/`), chat list filters (`ui/chat_list.rs`), model picker (`ui/model_picker/`), Ratatui frames, local CLI fixtures, and full orchestration runs.
-- **GitHub Actions CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `cargo check --all-targets`, `cargo test --all-targets`, and `cargo clippy --all-targets` on every push to `main` and pull request.
+- **145 tests on Unix** covering output sanitization (`sanitize/`), session store parsing (`store/`), markdown & link rendering (`ui/markdown/`), chat-feed caching (`ui/cache.rs`, `ui/tests.rs`), chat list filters (`ui/chat_list.rs`), model picker (`ui/model_picker/`), modals & overlays (`app/tests/`), Ratatui frames, local CLI steer/cancel/permission fixtures, and full orchestration runs.
+- **GitHub Actions CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `cargo fmt --all -- --check`, `cargo check --locked --all-targets`, `cargo test --locked --all-targets`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo build --locked --release` on every push to `main` and pull request.
 
 ## License
 
