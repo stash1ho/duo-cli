@@ -1,12 +1,15 @@
-use super::*;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct InputHistory {
+pub(crate) struct InputHistory {
     pub prompt: Vec<String>,
     pub bash: Vec<String>,
 }
 
-pub fn history_path() -> PathBuf {
+fn history_path() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("duo")
@@ -21,7 +24,7 @@ fn trim_history_tail(mut items: Vec<String>, max_len: usize) -> Vec<String> {
     items
 }
 
-pub fn load_input_history_from(path: &Path) -> InputHistory {
+pub(super) fn load_input_history_from(path: &Path) -> InputHistory {
     let Ok(raw) = fs::read_to_string(path) else {
         return InputHistory::default();
     };
@@ -33,11 +36,11 @@ pub fn load_input_history_from(path: &Path) -> InputHistory {
     parsed
 }
 
-pub fn load_input_history() -> InputHistory {
+pub(crate) fn load_input_history() -> InputHistory {
     load_input_history_from(&history_path())
 }
 
-pub fn save_input_history_to(
+pub(super) fn save_input_history_to(
     path: &Path,
     prompt: &[String],
     bash: &[String],
@@ -49,13 +52,12 @@ pub fn save_input_history_to(
         prompt: trim_history_tail(prompt.to_vec(), 200),
         bash: trim_history_tail(bash.to_vec(), 200),
     };
-    let body = serde_json::to_string(&payload)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    let body = serde_json::to_string(&payload).map_err(std::io::Error::other)?;
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, body)?;
     fs::rename(&tmp, path)
 }
 
-pub fn save_input_history(prompt: &[String], bash: &[String]) {
+pub(crate) fn save_input_history(prompt: &[String], bash: &[String]) {
     let _ = save_input_history_to(&history_path(), prompt, bash);
 }

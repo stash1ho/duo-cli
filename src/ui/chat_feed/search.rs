@@ -1,4 +1,11 @@
-use super::*;
+use crate::ui::markdown::SelectableRow;
+use crate::ui::view::UiView;
+use ratatui::layout::Rect;
+use ratatui::style::Modifier;
+use ratatui::text::Line;
+use ratatui::Frame;
+use unicode_width::UnicodeWidthChar;
+
 fn find_query_col_ranges(row: &str, q_low: &str) -> Vec<(usize, usize)> {
     let q_chars: Vec<char> = q_low.chars().collect();
     if q_chars.is_empty() {

@@ -1,4 +1,8 @@
-use super::*;
+use crate::ui::settings_modal::SettingsTab;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use super::fixtures::make_test_app;
+
 #[test]
 fn test_settings_modal_cancel_and_reset() {
     let mut app = make_test_app();

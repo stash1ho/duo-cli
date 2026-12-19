@@ -1,4 +1,9 @@
-use super::*;
+use crate::theme::Theme;
+use crate::ui::markdown::{render_markdown_rich, RenderedMarkdown};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct MarkdownCacheKey {
     msg_id: String,

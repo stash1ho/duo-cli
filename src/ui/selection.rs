@@ -1,4 +1,6 @@
-use super::*;
+use ratatui::layout::Rect;
+use ratatui::style::Color;
+
 pub(super) fn highlight_mouse_rect_selection(
     buf: &mut ratatui::buffer::Buffer,
     clip: Rect,

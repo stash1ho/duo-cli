@@ -1,4 +1,16 @@
-use crate::app::*;
+use crate::app::state::{App, SelectionTarget};
+use crate::platform::{set_pointer, write_osc8_overlay};
+use crate::ui::{
+    render_app, ChatSearchView, PermissionOverlayView, PlanConfirmOverlayView, QuestionOverlayView,
+    UiView,
+};
+use ratatui::backend::CrosstermBackend;
+use ratatui::style::Style;
+use ratatui::Terminal;
+use std::collections::HashSet;
+use std::io::Stdout;
+use unicode_width::UnicodeWidthStr;
+
 impl App {
     pub(super) fn draw(
         &mut self,

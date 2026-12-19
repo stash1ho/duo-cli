@@ -1,4 +1,11 @@
-use super::*;
+use crate::theme::{InlineCodeStyle, TableStyle, Theme, ThemePreset};
+use crate::ui::markdown::inline::parse_inline_segments;
+use crate::ui::markdown::types::{InlineSeg, InlineStyles, LineWrapMeta, LinkSpan};
+use crate::ui::markdown::wrapping::wrap_segments_into_lines;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthStr;
+
 pub(super) fn is_table_line(line: &str) -> bool {
     let t = line.trim();
     t.contains('|') && (t.starts_with('|') || t.matches('|').count() >= 2)
@@ -121,11 +128,11 @@ pub(super) fn render_table(
         };
         let styles = make_styles(base);
         let mut parsed_cells = Vec::with_capacity(cols);
-        for c in 0..cols {
+        for (c, width) in col_widths.iter_mut().enumerate() {
             let raw_cell = row.get(c).map(String::as_str).unwrap_or("");
             let segs = parse_inline_segments(raw_cell, styles, next_link_id);
             let cell_w: usize = segs.iter().map(|s| s.text.width()).sum();
-            col_widths[c] = col_widths[c].max(cell_w);
+            *width = (*width).max(cell_w);
             parsed_cells.push(segs);
         }
         parsed_rows.push(Some(parsed_cells));

@@ -189,7 +189,7 @@ fn math_command(chars: &mut MathChars<'_>, depth: usize, out: &mut String) {
         "sqrt" if depth < 32 => {
             if chars.next_if(|&c| c == '[').is_some() {
                 let mut deg = String::new();
-                while let Some(c) = chars.next() {
+                for c in chars.by_ref() {
                     if c == ']' {
                         break;
                     }

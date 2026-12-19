@@ -1,4 +1,7 @@
-use super::*;
+use crate::theme::Theme;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
+
 pub(super) fn shimmer_peak_color(t: &Theme) -> Color {
     match t.c(&t.accent) {
         Color::Rgb(r, g, b) => Color::Rgb(

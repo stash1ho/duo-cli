@@ -474,8 +474,7 @@ impl Theme {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let serialized = toml::to_string_pretty(self)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        let serialized = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         let header = "# Тема оформления duo (~/.config/duo/theme.toml)\n# Настраивается через /theme в чате или вручную.\n\n";
         let tmp = path.with_extension("toml.tmp");
         fs::write(&tmp, format!("{header}{serialized}"))?;

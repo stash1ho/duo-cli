@@ -1,4 +1,5 @@
 use super::*;
+use crate::backend::RunOptions;
 
 #[test]
 fn test_extract_delegate_block() {

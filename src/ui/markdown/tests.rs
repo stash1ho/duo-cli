@@ -1,4 +1,9 @@
-use super::*;
+use crate::theme::Theme;
+use crate::ui::markdown::links::short_link_label;
+use crate::ui::markdown::render::{render_markdown, render_markdown_rich};
+use crate::ui::markdown::types::{LinkSpan, RowWrapJoin};
+use ratatui::style::Modifier;
+use ratatui::text::Line;
 
 fn line_text(line: &Line<'_>) -> String {
     line.spans.iter().map(|s| s.content.as_ref()).collect()

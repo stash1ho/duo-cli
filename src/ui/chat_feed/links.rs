@@ -1,4 +1,10 @@
-use super::*;
+use crate::ui::chat_feed::FeedCopyBlock;
+use crate::ui::markdown::LinkSpan;
+use crate::ui::view::{Osc8Cell, Osc8Run, ScreenCopyBlock, ScreenLink, UiView};
+use ratatui::layout::Rect;
+use ratatui::style::Modifier;
+use ratatui::Frame;
+use unicode_width::UnicodeWidthStr;
 
 pub(super) struct Viewport {
     pub inner: Rect,

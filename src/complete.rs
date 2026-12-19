@@ -121,7 +121,10 @@ const BUILTIN_COMMANDS: &[(&str, &str)] = &[
     ("/mode plan", "Режим защиты: только чтение/план"),
     ("/mode safe", "Режим защиты: безопасные правки"),
     ("/mode auto", "Режим защиты: автопилот в папке"),
-    ("/immediate", "Отправка во время ответа: Send Immediately (сразу)"),
+    (
+        "/immediate",
+        "Отправка во время ответа: Send Immediately (сразу)",
+    ),
     ("/queue", "Отправка во время ответа: Queue (в очередь)"),
     ("/send-mode", "Переключить Send Immediately / Queue (Alt+I)"),
     ("/plan-confirm", "Вкл/выкл подтверждение плана оркестратора"),
@@ -132,9 +135,15 @@ const BUILTIN_COMMANDS: &[(&str, &str)] = &[
     ("/export", "Экспорт переписки в Markdown [путь]"),
     ("/fork", "Создать ответвление текущего чата [имя]"),
     ("/diff", "Просмотр цветного diff правок (Ctrl+D)"),
-    ("/project-config", "Создать/обновить .duo.toml в папке проекта"),
+    (
+        "/project-config",
+        "Создать/обновить .duo.toml в папке проекта",
+    ),
     ("/keys", "Справка по клавишам и настройка хоткеев (? / F1)"),
-    ("/settings", "Открыть настройки duo (~/.config/duo/config.toml)"),
+    (
+        "/settings",
+        "Открыть настройки duo (~/.config/duo/config.toml)",
+    ),
     ("/theme", "Открыть кастомизацию темы и интерфейса"),
     ("/theme codex", "Применить тему Codex"),
     ("/theme agy", "Применить тему AGY"),
@@ -361,7 +370,11 @@ pub fn complete_files(workspace: &str, query: &str) -> Vec<CompletionItem> {
                     format!("{rel_prefix}/{name}")
                 };
                 candidates.push((
-                    if is_dir { format!("{rel}/") } else { rel.clone() },
+                    if is_dir {
+                        format!("{rel}/")
+                    } else {
+                        rel.clone()
+                    },
                     is_dir,
                 ));
                 if is_dir && depth < 3 {
@@ -436,10 +449,7 @@ fn collect_dir_direct(dir: &Path, dir_part: &str, out: &mut Vec<(String, bool)>)
         } else {
             format!("{dir_part}/{name}")
         };
-        out.push((
-            if is_dir { format!("{rel}/") } else { rel },
-            is_dir,
-        ));
+        out.push((if is_dir { format!("{rel}/") } else { rel }, is_dir));
     }
 }
 

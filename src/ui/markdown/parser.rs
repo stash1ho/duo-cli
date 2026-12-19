@@ -1,4 +1,6 @@
-use super::*;
+use crate::theme::Theme;
+use ratatui::style::Color;
+
 pub(super) fn parse_heading(trimmed: &str) -> Option<&str> {
     let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
     if (1..=6).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ') {

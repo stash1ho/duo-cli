@@ -1,17 +1,20 @@
-
 use super::*;
 use crate::store::fallback_agy_models;
 
 #[test]
 fn test_orchestrator_picker_fields_defaults_and_selection() {
-    let mut st = ModelPickerState::default();
-    st.agy_models = fallback_agy_models();
-    let mut cfg = AppConfig::default();
-    cfg.agy_model = "gemini-pro-orchestrator-neon".into();
-    cfg.agy_orch_planner_model = "gemini-4-neon".into();
-    cfg.agy_orch_planner_effort = "high".into();
-    cfg.agy_orch_executor_model = "gemini-4-hydrogen".into();
-    cfg.agy_orch_executor_effort = "medium".into();
+    let mut st = ModelPickerState {
+        agy_models: fallback_agy_models(),
+        ..Default::default()
+    };
+    let mut cfg = AppConfig {
+        agy_model: "gemini-pro-orchestrator-neon".into(),
+        agy_orch_planner_model: "gemini-4-neon".into(),
+        agy_orch_planner_effort: "high".into(),
+        agy_orch_executor_model: "gemini-4-hydrogen".into(),
+        agy_orch_executor_effort: "medium".into(),
+        ..Default::default()
+    };
     st.sync_from_config(&cfg);
 
     assert!(st.is_agy_orchestrator_selected());

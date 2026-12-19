@@ -1,4 +1,12 @@
-use super::*;
+use super::SERVER;
+use crate::backend::shared::rpc::write_rpc;
+use crate::types::{SafetyMode, SteerMessage};
+use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
+use tokio::io::BufReader;
+use tokio::process::ChildStdin;
+use tokio::sync::watch;
+
 /// Map `SafetyMode` to `(approvalPolicy, sandbox)` for `codex app-server`.
 pub(super) fn codex_safety_params(safety: SafetyMode) -> (&'static str, &'static str) {
     match safety {
@@ -50,7 +58,8 @@ pub(super) async fn read_response_for_id(
             v.get("id").cloned(),
             v.get("method").and_then(Value::as_str),
         ) {
-            let _ = write_rpc(SERVER,
+            let _ = write_rpc(
+                SERVER,
                 stdin,
                 &json!({
                     "jsonrpc": "2.0",

@@ -1,4 +1,13 @@
-use super::*;
+use crate::complete::{CompletionKind, CompletionState};
+use crate::theme::Theme;
+use crate::types::truncate_chars;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
+use ratatui::Frame;
+use unicode_width::UnicodeWidthStr;
+
 pub(in crate::ui) fn render_completion_box(
     f: &mut Frame,
     area: Rect,

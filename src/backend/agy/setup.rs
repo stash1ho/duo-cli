@@ -1,4 +1,17 @@
-use super::*;
+use super::SERVER;
+use crate::backend::agy::protocol::{build_agy_prompt_blocks, read_response_for_id};
+use crate::backend::shared::rpc::write_rpc;
+use crate::backend::RunOptions;
+use crate::store::{
+    is_agy_orchestrator_model, resolve_agy_orchestrator_acp_id, split_agy_model_effort,
+    AGY_ORCHESTRATOR_MODEL_ID,
+};
+use crate::types::{AgentKind, BackendEvent};
+use serde_json::{json, Value};
+use tokio::io::BufReader;
+use tokio::process::ChildStdin;
+use tokio::sync::{mpsc, watch};
+
 pub(super) async fn start_prompt(
     opts: &RunOptions,
     lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
@@ -50,7 +63,8 @@ pub(super) async fn start_prompt(
             for method in ["session/resume", "session/load"] {
                 let req_id = next_id;
                 next_id += 1;
-                if write_rpc(SERVER,
+                if write_rpc(
+                    SERVER,
                     stdin,
                     &json!({
                         "jsonrpc": "2.0",
@@ -196,7 +210,8 @@ pub(super) async fn start_prompt(
         if !effective_effort.trim().is_empty() {
             let e_id = next_id;
             next_id += 1;
-            let _ = write_rpc(SERVER,
+            let _ = write_rpc(
+                SERVER,
                 stdin,
                 &json!({
                     "jsonrpc": "2.0",

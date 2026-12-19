@@ -1,6 +1,6 @@
-pub mod agy;
+mod agy;
 pub mod bash;
-pub mod codex;
+mod codex;
 mod shared;
 
 use crate::types::{
@@ -135,6 +135,20 @@ pub fn build_prompt_with_handoff_opts(
     (combined, next_sync_idx)
 }
 
+/// Dispatch a streaming turn to either `agy` or `codex`.
+pub async fn run_agent_turn(
+    agent: AgentKind,
+    opts: RunOptions,
+    tx: mpsc::UnboundedSender<BackendEvent>,
+    cancel_rx: watch::Receiver<bool>,
+    steer_rx: mpsc::UnboundedReceiver<SteerMessage>,
+) {
+    match agent {
+        AgentKind::Gemini => agy::run_agy_turn(opts, tx, cancel_rx, steer_rx).await,
+        AgentKind::Gpt => codex::run_codex_turn(opts, tx, cancel_rx, steer_rx).await,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,7 +166,8 @@ mod tests {
         let (p1, _) = build_prompt_with_handoff(&t, AgentKind::Gemini, "Привет");
         assert_eq!(p1, "Привет");
 
-        t.messages.push(msg(MessageRole::Assistant(AgentKind::Gemini), "Здравствуй"));
+        t.messages
+            .push(msg(MessageRole::Assistant(AgentKind::Gemini), "Здравствуй"));
         t.last_synced_agy_idx = t.messages.len();
         t.messages.push(msg(MessageRole::User, "Как дела?"));
         let (p2, _) = build_prompt_with_handoff(&t, AgentKind::Gemini, "Как дела?");
@@ -163,7 +178,8 @@ mod tests {
     fn test_handoff_includes_other_agent_and_bash_without_duplicating_current_user() {
         let mut t = DuoThread::new("/tmp".into());
         t.messages.push(msg(MessageRole::User, "Первый вопрос"));
-        t.messages.push(msg(MessageRole::Assistant(AgentKind::Gpt), "Ответ GPT"));
+        t.messages
+            .push(msg(MessageRole::Assistant(AgentKind::Gpt), "Ответ GPT"));
         t.messages.push(msg(
             MessageRole::Bash {
                 command: "ls".into(),
@@ -185,16 +201,5 @@ mod tests {
     }
 }
 
-/// Dispatch a streaming turn to either `agy` or `codex`.
-pub async fn run_agent_turn(
-    agent: AgentKind,
-    opts: RunOptions,
-    tx: mpsc::UnboundedSender<BackendEvent>,
-    cancel_rx: watch::Receiver<bool>,
-    steer_rx: mpsc::UnboundedReceiver<SteerMessage>,
-) {
-    match agent {
-        AgentKind::Gemini => agy::run_agy_turn(opts, tx, cancel_rx, steer_rx).await,
-        AgentKind::Gpt => codex::run_codex_turn(opts, tx, cancel_rx, steer_rx).await,
-    }
-}
+#[cfg(all(test, unix))]
+mod subprocess_tests;

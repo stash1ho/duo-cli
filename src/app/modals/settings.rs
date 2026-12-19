@@ -1,4 +1,8 @@
-use crate::app::*;
+use crate::app::state::App;
+use crate::config::{find_project_config, AppConfig, TasksPanelBehavior};
+use crate::ui::settings_modal::{SettingsAction, SettingsTab};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
 impl App {
     pub(in crate::app) fn handle_settings_modal_key(&mut self, key: KeyEvent) {
         if key.kind == KeyEventKind::Release {

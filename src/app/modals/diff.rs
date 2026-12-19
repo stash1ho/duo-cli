@@ -1,4 +1,8 @@
-use crate::app::*;
+use crate::app::state::App;
+use crate::ui::diff_modal::DiffEntry;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+use std::process::Command as StdCommand;
+
 impl App {
     pub(in crate::app) fn open_diff_modal(&mut self) {
         let mut entries = Vec::new();

@@ -1,9 +1,7 @@
-use crate::backend::{run_agent_turn, RunOptions};
+use crate::backend::run_agent_turn;
 use crate::config::AppConfig;
-use crate::store::is_agy_orchestrator_model;
-use crate::types::{
-    truncate_chars, AgentKind, BackendEvent, OrchDirection, SafetyMode, TaskStatus, TaskStep,
-};
+
+use crate::types::{AgentKind, BackendEvent, OrchDirection, SafetyMode, TaskStep};
 use tokio::sync::{mpsc, oneshot, watch};
 
 /// Events sent from the orchestration engine to the UI event loop.

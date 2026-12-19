@@ -1,18 +1,28 @@
-use super::*;
+use crate::backend::agy::parsing::{parse_acp_ask_question, parse_acp_plan_steps};
+use crate::backend::agy::tools::{
+    classify_acp_tool, extract_acp_edit_diff, extract_tool_error, parse_acp_tool_summary,
+};
+use crate::types::{
+    truncate_chars, BackendEvent, QuestionItem, ToolCallUpdate, ToolCategory, ToolStatus,
+};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
+
 /// Incremental state while parsing `agy acp --stdio` JSON-RPC notifications.
 #[derive(Default)]
 pub(super) struct AgyAcpState {
-    pub accumulated: String,
-    pub tool_states: HashMap<String, (ToolStatus, String)>,
-    pub seen_tool_errors: HashSet<String>,
-    pub pending_questions: Option<Vec<QuestionItem>>,
-    pub last_tool_error: Option<String>,
-    pub thought_started: Option<Instant>,
-    pub thought_snippet: String,
+    pub(super) accumulated: String,
+    tool_states: HashMap<String, (ToolStatus, String)>,
+    seen_tool_errors: HashSet<String>,
+    pub(super) pending_questions: Option<Vec<QuestionItem>>,
+    pub(super) last_tool_error: Option<String>,
+    thought_started: Option<Instant>,
+    thought_snippet: String,
 }
 
 impl AgyAcpState {
-    pub fn process_session_update(&mut self, params: &Value) -> Vec<BackendEvent> {
+    pub(super) fn process_session_update(&mut self, params: &Value) -> Vec<BackendEvent> {
         let mut events = Vec::new();
         let Some(update) = params.get("update") else {
             return events;

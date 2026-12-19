@@ -1,4 +1,13 @@
-use super::*;
+use super::SERVER;
+use crate::backend::codex::protocol::{codex_safety_params, input_items, read_response_for_id};
+use crate::backend::shared::rpc::write_rpc;
+use crate::backend::RunOptions;
+use crate::types::{AgentKind, BackendEvent};
+use serde_json::{json, Value};
+use tokio::io::BufReader;
+use tokio::process::ChildStdin;
+use tokio::sync::{mpsc, watch};
+
 pub(super) async fn start_prompt(
     opts: &RunOptions,
     lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
@@ -69,7 +78,8 @@ pub(super) async fn start_prompt(
             if let Some(ref m) = model_opt {
                 params["model"] = json!(m);
             }
-            if write_rpc(SERVER,
+            if write_rpc(
+                SERVER,
                 stdin,
                 &json!({ "jsonrpc": "2.0", "id": req_id, "method": "thread/resume", "params": params }),
             )
@@ -159,7 +169,8 @@ pub(super) async fn start_prompt(
         turn_params["effort"] = json!(opts.effort);
     }
 
-    if let Err(e) = write_rpc(SERVER,
+    if let Err(e) = write_rpc(
+        SERVER,
         stdin,
         &json!({ "jsonrpc": "2.0", "id": turn_req_id, "method": "turn/start", "params": turn_params }),
     )

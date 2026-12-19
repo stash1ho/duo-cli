@@ -1,4 +1,5 @@
-use crate::app::*;
+use crate::app::state::App;
+
 impl App {
     pub(super) fn char_to_byte_idx(s: &str, char_idx: usize) -> usize {
         s.char_indices()

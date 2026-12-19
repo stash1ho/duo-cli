@@ -1,4 +1,7 @@
-use crate::app::*;
+use crate::app::state::App;
+use crate::config::KeymapProfile;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
 impl App {
     pub(super) fn control_key(&mut self, key: KeyEvent) -> bool {
         let is_press = key.kind == KeyEventKind::Press;
@@ -170,6 +173,7 @@ impl App {
 
         false
     }
+
     pub(super) fn editor_key(&mut self, key: KeyEvent) {
         let is_press = key.kind == KeyEventKind::Press;
         match key.code {
@@ -339,54 +343,53 @@ impl App {
                     }
                 }
             }
-            KeyCode::Char(c) => {
+            KeyCode::Char(c)
                 if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && !key.modifiers.contains(KeyModifiers::ALT)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                if is_press
+                    && self.search.active
+                    && !self.search.typing
+                    && self.input.lines.len() == 1
+                    && self.input.lines[0].is_empty()
                 {
-                    if is_press
-                        && self.search.active
-                        && !self.search.typing
-                        && self.input.lines.len() == 1
-                        && self.input.lines[0].is_empty()
-                    {
-                        match c {
-                            'n' | 'т' => {
-                                self.search_next();
-                                return;
-                            }
-                            'N' | 'Т' => {
-                                self.search_prev();
-                                return;
-                            }
-                            '/' => {
-                                self.search.typing = true;
-                                return;
-                            }
-                            _ => {}
+                    match c {
+                        'n' | 'т' => {
+                            self.search_next();
+                            return;
                         }
+                        'N' | 'Т' => {
+                            self.search_prev();
+                            return;
+                        }
+                        '/' => {
+                            self.search.typing = true;
+                            return;
+                        }
+                        _ => {}
                     }
-                    if is_press
-                        && c == '?'
-                        && !self.input.bash_mode
-                        && !self.input.completion.active
-                        && self.input.lines.len() == 1
-                        && self.input.lines[0].is_empty()
-                    {
-                        self.open_keys_modal();
-                        return;
-                    }
-                    if is_press
-                        && c == '!'
-                        && !self.input.bash_mode
-                        && self.input.lines.len() == 1
-                        && self.input.lines[0].is_empty()
-                    {
-                        self.set_bash_mode(true);
-                        self.set_notice("Режим BASH (!) — Enter выполнить, Esc / Backspace выйти");
-                        return;
-                    }
-                    self.insert_char(c);
                 }
+                if is_press
+                    && c == '?'
+                    && !self.input.bash_mode
+                    && !self.input.completion.active
+                    && self.input.lines.len() == 1
+                    && self.input.lines[0].is_empty()
+                {
+                    self.open_keys_modal();
+                    return;
+                }
+                if is_press
+                    && c == '!'
+                    && !self.input.bash_mode
+                    && self.input.lines.len() == 1
+                    && self.input.lines[0].is_empty()
+                {
+                    self.set_bash_mode(true);
+                    self.set_notice("Режим BASH (!) — Enter выполнить, Esc / Backspace выйти");
+                    return;
+                }
+                self.insert_char(c);
             }
             _ => {}
         }

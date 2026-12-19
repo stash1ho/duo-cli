@@ -1,5 +1,9 @@
-use crate::app::*;
+use crate::app::state::App;
+use std::fs;
+use std::path::{Path, PathBuf};
+
 use crate::store::percent_decode;
+
 impl App {
     pub(in crate::app) fn attach_image_path(&mut self, raw_path: &str) {
         let cleaned = raw_path.trim_matches('"').trim_matches('\'');
@@ -111,7 +115,7 @@ pub(in crate::app) fn extract_at_images(text: &str, workspace: &str) -> Vec<Stri
         let Some(after_at) = token.strip_prefix('@') else {
             continue;
         };
-        let clean = after_at.trim_end_matches(|c| matches!(c, ',' | ';' | ')' | ']' | '"' | '\''));
+        let clean = after_at.trim_end_matches([',', ';', ')', ']', '"', '\'']);
         if let Some(resolved) = resolve_image_path(clean, workspace) {
             if !found.contains(&resolved) {
                 found.push(resolved);

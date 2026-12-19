@@ -1,4 +1,13 @@
-use super::*;
+use crate::app::input::attachments::extract_at_images;
+use crate::app::input::selection::extract_selected_text;
+use crate::app::state::{App, SelectionTarget, TextSelection};
+use crate::ui::{RowWrapJoin, SelectableRow};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Rect;
+use std::fs;
+
+use super::fixtures::make_test_app;
+
 #[test]
 fn test_extract_at_images_filters_existing_image_files() {
     let tmp = std::env::temp_dir().join("duo_img_test");

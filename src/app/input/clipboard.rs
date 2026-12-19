@@ -1,4 +1,10 @@
-use crate::app::*;
+use crate::app::state::{App, AppEvent};
+use crate::platform::{read_clipboard_image, read_clipboard_text, write_clipboard_text};
+use crate::types::MessageRole;
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 impl App {
     pub(in crate::app) fn copy_text_to_clipboard(&mut self, text: String, notice: &str) {
         if let Ok(rt) = tokio::runtime::Handle::try_current() {

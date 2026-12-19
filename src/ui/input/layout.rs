@@ -1,4 +1,6 @@
-use super::*;
+use crate::ui::markdown::RowWrapJoin;
+use unicode_width::UnicodeWidthChar;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::ui) struct InputVisualLine {
     pub(in crate::ui) has_lead_prefix: bool,

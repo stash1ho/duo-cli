@@ -1,4 +1,14 @@
-use crate::app::*;
+use crate::app::state::{App, AppEvent};
+use crate::quota::{fetch_agy_usage, load_all_quotas};
+use crate::store::{is_empty_thread, save_input_history, save_thread};
+use crossterm::event::EventStream;
+use futures::StreamExt;
+use ratatui::backend::CrosstermBackend;
+use ratatui::Terminal;
+use std::io::Stdout;
+use std::time::Duration;
+use tokio::sync::mpsc;
+
 impl App {
     pub async fn run(
         &mut self,
@@ -47,7 +57,7 @@ impl App {
                         self.needs_redraw = true;
                     }
                     // Refresh Codex & AGY quotas asynchronously from session logs every ~5 seconds.
-                    if tick_count % 42 == 0 {
+                    if tick_count.is_multiple_of(42) {
                         self.spawn_quota_refresh();
                     }
                 }
@@ -75,7 +85,7 @@ impl App {
         let tx = self.tx.clone();
         handle.spawn(async move {
             if let Ok(q) = tokio::task::spawn_blocking(move || load_all_quotas(&prev)).await {
-                let _ = tx.send(AppEvent::QuotasLoaded(q));
+                let _ = tx.send(AppEvent::QuotasLoaded(Box::new(q)));
             }
         });
     }

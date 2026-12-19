@@ -1,4 +1,12 @@
-use super::*;
+use crate::theme::{Theme, ToolStyle};
+use crate::types::{truncate_chars, ChatMessage, ToolCategory, ToolStatus};
+use crate::ui::chat_feed::FeedLines;
+use crate::ui::markdown;
+use crate::ui::markdown::{LineWrapMeta, RowWrapJoin};
+use crate::ui::view::UiView;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+
 pub(super) fn infer_tool_status(msg: &ChatMessage, clean: &str) -> ToolStatus {
     if let Some(st) = msg.tool_status {
         return st;
@@ -128,6 +136,7 @@ impl FeedLines {
             ToolStyle::Detailed => self.detailed_tools(view, content_width, group),
         }
     }
+
     fn tree_tools(&mut self, view: &UiView<'_>, content_width: usize, group: &[ChatMessage]) {
         let t = view.theme;
         let only_explore = group
@@ -215,6 +224,7 @@ impl FeedLines {
         self.lines.push(Line::from(""));
         self.line_meta.push(LineWrapMeta::default());
     }
+
     fn detailed_tools(&mut self, view: &UiView<'_>, content_width: usize, group: &[ChatMessage]) {
         let t = view.theme;
         for item in group {

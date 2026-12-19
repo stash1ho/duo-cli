@@ -1,4 +1,7 @@
-use crate::app::*;
+use crate::app::state::App;
+use crate::types::{AgentKind, ChatMessage, MessageRole, ToolCallUpdate};
+use chrono::Utc;
+
 impl App {
     pub(in crate::app) fn apply_tool_update(&mut self, agent: AgentKind, upd: ToolCallUpdate) {
         let prefix = match agent {

@@ -1,4 +1,10 @@
-use crate::app::*;
+use crate::app::state::{App, AppEvent};
+use crate::config::TasksPanelBehavior;
+use crate::platform::maybe_notify_user;
+use crate::quota::apply_agy_quota;
+use crate::store::normalize_workspace_path;
+use crate::types::{AgentKind, BackendEvent, MessageRole};
+
 impl App {
     pub(in crate::app) fn handle_app_event(&mut self, ev: AppEvent) {
         match ev {
@@ -43,7 +49,8 @@ impl App {
                     self.needs_redraw = true;
                 }
             }
-            AppEvent::QuotasLoaded(q) => {
+            AppEvent::QuotasLoaded(snapshot) => {
+                let q = *snapshot;
                 if self.quota != q {
                     self.quota = q;
                     self.needs_redraw = true;
@@ -82,6 +89,7 @@ impl App {
             AppEvent::Bash(id, event) => self.bash_event(id, event),
         }
     }
+
     fn single_event(&mut self, turn_id: u64, agent: AgentKind, bev: BackendEvent) {
         if turn_id != self.agent.active_turn_id {
             return;

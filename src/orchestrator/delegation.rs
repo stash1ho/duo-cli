@@ -1,4 +1,5 @@
-use super::*;
+use crate::types::truncate_chars;
+
 /// Extract the content inside standalone `<<<DELEGATE>>>` ... `<<<END_DELEGATE>>>` lines.
 pub(super) fn extract_delegate_block(text: &str) -> Option<String> {
     let mut in_block = false;

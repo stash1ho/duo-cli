@@ -1,5 +1,9 @@
-use super::*;
-pub fn export_thread_to_markdown(thread: &DuoThread) -> String {
+use crate::types::{DuoThread, MessageRole};
+use chrono::Local;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub(super) fn export_thread_to_markdown(thread: &DuoThread) -> String {
     let mut out = String::new();
     let created = thread
         .created_at
@@ -63,7 +67,7 @@ pub fn export_thread_to_markdown(thread: &DuoThread) -> String {
     out
 }
 
-pub fn save_thread_export(
+pub(crate) fn save_thread_export(
     thread: &DuoThread,
     target_arg: Option<&str>,
 ) -> std::io::Result<PathBuf> {

@@ -1,4 +1,10 @@
-use crate::app::*;
+use crate::app::agents::lifecycle::{compute_effective_tps, estimate_tokens};
+use crate::app::state::{ActivePermissionOverlay, ActiveQuestionOverlay, App};
+use crate::platform::maybe_notify_user;
+use crate::types::{AgentKind, BackendEvent};
+use chrono::Utc;
+use std::time::Instant;
+
 impl App {
     pub(super) fn apply_backend_event(&mut self, agent: AgentKind, bev: BackendEvent) -> bool {
         match bev {
@@ -101,13 +107,12 @@ impl App {
                         self.thread.messages.remove(idx);
                     }
                 }
-                if err.to_ascii_lowercase().contains("limit")
+                if (err.to_ascii_lowercase().contains("limit")
                     || err.to_ascii_lowercase().contains("quota")
-                    || err.contains("429")
+                    || err.contains("429"))
+                    && agent == AgentKind::Gemini
                 {
-                    if agent == AgentKind::Gemini {
-                        self.quota.agy_status = "LIMIT".to_string();
-                    }
+                    self.quota.agy_status = "LIMIT".to_string();
                 }
                 self.push_system_message(format!("[{}] Ошибка: {err}", agent.label()));
                 true
@@ -156,6 +161,7 @@ impl App {
             }
         }
     }
+
     fn apply_usage(
         &mut self,
         u_agent: AgentKind,
@@ -202,6 +208,7 @@ impl App {
             }
         }
     }
+
     fn finish_response(&mut self, final_text: String) {
         if let Some(idx) = self.agent.streaming_msg_idx {
             if let Some(msg) = self.thread.messages.get_mut(idx) {

@@ -1,4 +1,6 @@
-use crate::app::*;
+use crate::app::state::App;
+use crossterm::event::KeyModifiers;
+
 impl App {
     pub(in crate::app) fn handle_enter_key(&mut self, modifiers: KeyModifiers, is_press: bool) {
         if modifiers.contains(KeyModifiers::SHIFT) || modifiers.contains(KeyModifiers::ALT) {

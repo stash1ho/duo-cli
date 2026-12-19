@@ -53,7 +53,8 @@ pub const PALETTE_SWATCHES: &[&str] = &[
     "#e06c75",
 ];
 
-const COLOR_SLOTS: &[(&str, fn(&Theme) -> &str, fn(&mut Theme, String))] = &[
+type ColorSlot = (&'static str, fn(&Theme) -> &str, fn(&mut Theme, String));
+const COLOR_SLOTS: &[ColorSlot] = &[
     ("Фон экрана (bg)", |t| &t.bg, |t, v| t.bg = v),
     (
         "Поверхность / ввод (surface)",
@@ -216,12 +217,7 @@ impl ThemePickerState {
     pub fn cycle_selected(&mut self, theme: &mut Theme, forward: bool) {
         match self.active_tab {
             ThemePickerTab::Presets => {
-                let target_idx = if forward {
-                    self.selected
-                } else {
-                    self.selected
-                };
-                let preset = match target_idx {
+                let preset = match self.selected {
                     1 => ThemePreset::Codex,
                     2 => ThemePreset::Agy,
                     _ => ThemePreset::Midnight,

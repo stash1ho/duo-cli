@@ -1,4 +1,8 @@
-use crate::app::*;
+use crate::app::state::App;
+use crate::backend::bash::BashEvent;
+use crate::types::MessageRole;
+use chrono::Utc;
+
 impl App {
     pub(super) fn bash_event(&mut self, turn_id: u64, bev: BashEvent) {
         if turn_id != self.agent.active_turn_id {

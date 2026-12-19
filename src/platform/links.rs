@@ -1,6 +1,7 @@
 use crate::store::percent_decode;
 use std::path::Path;
 use std::process::{Command as StdCommand, Stdio};
+
 /// Resolve a clicked URL or `file://` link into a target suitable for `xdg-open`.
 fn resolve_open_target(raw_url: &str) -> String {
     let trimmed = raw_url.trim();

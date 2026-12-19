@@ -1,4 +1,7 @@
-use super::*;
+use crate::ui::markdown::links::{try_parse_bare_url, try_parse_link};
+use crate::ui::markdown::types::{InlineSeg, InlineStyles};
+use ratatui::style::{Modifier, Style};
+
 fn find_matching_backticks(chars: &[char], start: usize) -> Option<(usize, usize, String)> {
     let tick_n = chars[start..].iter().take_while(|&&c| c == '`').count();
     if tick_n == 0 {

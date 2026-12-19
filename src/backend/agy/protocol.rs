@@ -1,4 +1,13 @@
-use super::*;
+use super::SERVER;
+use crate::backend::shared::rpc::write_rpc;
+use crate::backend::RunOptions;
+use crate::types::{BackendEvent, SafetyMode};
+use serde_json::{json, Value};
+use std::path::Path;
+use tokio::io::BufReader;
+use tokio::process::ChildStdin;
+use tokio::sync::{mpsc, watch};
+
 /// Build CLI args for `agy acp --stdio`.
 pub(super) fn build_agy_acp_args(opts: &RunOptions) -> Vec<String> {
     let mut args = vec!["acp".to_string(), "--stdio".to_string()];
@@ -31,7 +40,7 @@ pub(super) fn build_agy_acp_args(opts: &RunOptions) -> Vec<String> {
 /// Pure-Rust base64 encoder for image attachments over ACP `session/prompt`.
 pub(super) fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let b0 = chunk[0] as usize;
         let b1 = *chunk.get(1).unwrap_or(&0) as usize;
@@ -112,7 +121,8 @@ pub(super) async fn read_response_for_id(
             v.get("id").cloned(),
             v.get("method").and_then(Value::as_str),
         ) {
-            let _ = write_rpc(SERVER,
+            let _ = write_rpc(
+                SERVER,
                 stdin,
                 &json!({
                     "jsonrpc": "2.0",

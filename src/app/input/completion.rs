@@ -1,4 +1,6 @@
-use crate::app::*;
+use crate::app::state::{App, AppEvent};
+use crate::complete::{complete_commands, complete_files, detect_token_at_cursor, CompletionKind};
+
 impl App {
     pub(in crate::app) fn is_skill_invocation(&self, trimmed: &str) -> bool {
         let first = trimmed.split_whitespace().next().unwrap_or("");

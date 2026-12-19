@@ -1,5 +1,21 @@
-use super::*;
-pub async fn run_agy_turn(
+use super::SERVER;
+use crate::backend::agy::permissions::permission_response;
+use crate::backend::agy::protocol::{build_agy_acp_args, build_agy_prompt_blocks};
+use crate::backend::agy::setup::start_prompt;
+use crate::backend::agy::state::AgyAcpState;
+use crate::backend::shared::rpc::{collect_stderr, write_rpc};
+use crate::backend::RunOptions;
+use crate::store::is_agy_orchestrator_model;
+use crate::types::{truncate_chars, AgentKind, BackendEvent, QuestionRequest, SteerMessage};
+use serde_json::{json, Value};
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::AsyncBufReadExt;
+use tokio::io::BufReader;
+use tokio::process::Command;
+use tokio::sync::{mpsc, watch};
+
+pub(in crate::backend) async fn run_agy_turn(
     opts: RunOptions,
     tx: mpsc::UnboundedSender<BackendEvent>,
     mut cancel_rx: watch::Receiver<bool>,
@@ -90,7 +106,8 @@ pub async fn run_agy_turn(
         let line = tokio::select! {
             changed = cancel_rx.changed() => {
                 if changed.is_ok() && *cancel_rx.borrow() {
-                    let _ = write_rpc(SERVER,
+                    let _ = write_rpc(
+                        SERVER,
                         &mut stdin,
                         &json!({
                             "jsonrpc": "2.0",
@@ -110,7 +127,8 @@ pub async fn run_agy_turn(
                     Some(steer) => {
                         // Gracefully cancel current prompt and immediately start the new prompt
                         // on the same warm `agy acp` session.
-                        if write_rpc(SERVER,
+                        if write_rpc(
+                            SERVER,
                             &mut stdin,
                             &json!({
                                 "jsonrpc": "2.0",
@@ -147,7 +165,8 @@ pub async fn run_agy_turn(
                                             v.get("method").and_then(Value::as_str),
                                         ) {
                                             if method == "session/request_permission" {
-                                                let _ = write_rpc(SERVER,
+                                                let _ = write_rpc(
+                                                    SERVER,
                                                     &mut stdin,
                                                     &json!({
                                                         "jsonrpc": "2.0",
@@ -174,7 +193,8 @@ pub async fn run_agy_turn(
                         let new_blocks = build_agy_prompt_blocks(&steer.prompt, &steer.images).await;
                         prompt_id = next_id;
                         next_id += 1;
-                        if write_rpc(SERVER,
+                        if write_rpc(
+                            SERVER,
                             &mut stdin,
                             &json!({
                                 "jsonrpc": "2.0",
@@ -279,7 +299,8 @@ pub async fn run_agy_turn(
                     break;
                 }
             } else {
-                let _ = write_rpc(SERVER,
+                let _ = write_rpc(
+                    SERVER,
                     &mut stdin,
                     &json!({
                         "jsonrpc": "2.0",

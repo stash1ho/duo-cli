@@ -1,10 +1,16 @@
-use super::*;
+use crate::store::native::file_mtime_utc;
+use crate::types::{AgentKind, ChatMessage, MessageRole};
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+
 pub(in crate::store) fn native_codex_mtime(session_id: &str) -> Option<DateTime<Utc>> {
     let root = dirs::home_dir()?.join(".codex/sessions");
     find_codex_rollout(&root, session_id).and_then(|p| file_mtime_utc(&p))
 }
 /// Load message history from a native Codex session rollout file.
-pub fn load_native_codex_messages(session_id: &str) -> Vec<ChatMessage> {
+pub(crate) fn load_native_codex_messages(session_id: &str) -> Vec<ChatMessage> {
     let Some(home) = dirs::home_dir() else {
         return Vec::new();
     };
@@ -65,7 +71,7 @@ fn push_dedup_message(
     msgs.push(m);
 }
 
-pub fn parse_codex_rollout_messages(raw: &str) -> Vec<ChatMessage> {
+pub(in crate::store) fn parse_codex_rollout_messages(raw: &str) -> Vec<ChatMessage> {
     let mut msgs = Vec::new();
     for line in raw.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else {

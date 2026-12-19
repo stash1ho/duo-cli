@@ -1,4 +1,6 @@
-use crate::app::*;
+use crate::app::state::App;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
 impl App {
     pub(in crate::app) fn open_search(&mut self, initial_query: Option<&str>) {
         self.search.active = true;

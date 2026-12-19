@@ -1,4 +1,9 @@
-use super::*;
+use crate::store::native::{
+    load_native_agy_messages, load_native_codex_messages, native_agy_mtime, native_codex_mtime,
+};
+use crate::types::{AgentKind, ChatMessage, DuoThread, MessageRole};
+use chrono::{DateTime, Utc};
+
 fn set_synced_idx(thread: &mut DuoThread, agent: AgentKind, len: usize) {
     match agent {
         AgentKind::Gemini => thread.last_synced_agy_idx = len,
@@ -160,7 +165,7 @@ pub(super) fn merge_native_messages(
 }
 
 /// Synchronize a cached `DuoThread` with any newer messages recorded in native AGY/Codex logs.
-pub fn sync_thread_with_native(thread: &mut DuoThread) -> bool {
+pub(crate) fn sync_thread_with_native(thread: &mut DuoThread) -> bool {
     let mut changed = false;
     if let Some(aid) = thread.agy_session_id.clone() {
         let msgs = load_native_agy_messages(&aid);

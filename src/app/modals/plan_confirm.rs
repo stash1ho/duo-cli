@@ -1,4 +1,7 @@
-use crate::app::*;
+use crate::app::state::App;
+use crate::orchestrator::PlanDecision;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
 impl App {
     pub(in crate::app) fn handle_plan_confirm_key(&mut self, key: KeyEvent) {
         let is_press = key.kind == KeyEventKind::Press;

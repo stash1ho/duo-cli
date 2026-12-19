@@ -1,4 +1,8 @@
-use super::*;
+use crate::ui::markdown::{LineWrapMeta, SelectableRow};
+use ratatui::layout::Rect;
+use ratatui::Frame;
+use unicode_width::UnicodeWidthStr;
+
 pub(super) fn capture_rows(
     f: &mut Frame,
     inner: Rect,

@@ -1,4 +1,8 @@
-use crate::app::*;
+use crate::app::state::{App, SelectionTarget, TextSelection};
+use crate::ui::{RowWrapJoin, SelectableRow};
+use ratatui::layout::Rect;
+use unicode_width::UnicodeWidthChar;
+
 impl App {
     pub(in crate::app) fn input_selected_bounds(&self) -> Option<((usize, usize), (usize, usize))> {
         let anchor = self.selection.input_anchor?;

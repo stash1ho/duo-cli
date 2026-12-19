@@ -1,4 +1,8 @@
-use crate::app::*;
+use crate::app::state::App;
+use crate::config::KeymapProfile;
+use crate::ui::keys_modal::match_custom_action;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
 impl App {
     pub(in crate::app) fn handle_key(&mut self, key: KeyEvent) {
         // A handled shortcut consumes the event, including while a modal is open.
@@ -11,6 +15,7 @@ impl App {
         }
         self.editor_key(key);
     }
+
     fn global_key(&mut self, key: KeyEvent) -> bool {
         let is_press = key.kind == KeyEventKind::Press;
         // Global quit / clipboard copy shortcuts (works in both EN and RU layouts)
@@ -50,6 +55,7 @@ impl App {
 
         false
     }
+
     fn modal_key(&mut self, key: KeyEvent) -> bool {
         // Modals capture input first
         if self.modals.chat_list.open {
@@ -99,6 +105,7 @@ impl App {
 
         false
     }
+
     fn shortcut_key(&mut self, key: KeyEvent) -> bool {
         let is_press = key.kind == KeyEventKind::Press;
         if is_press {

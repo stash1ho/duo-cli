@@ -1,0 +1,145 @@
+//! Exercise the real child process and channel paths with a scripted stdio peer.
+use super::{run_agent_turn, RunOptions};
+use crate::types::{AgentKind, BackendEvent, SafetyMode};
+use serde_json::{json, Value};
+use std::fs;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::PathBuf;
+use std::time::Duration;
+use tokio::sync::{mpsc, watch};
+
+struct Fixture(PathBuf);
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const INIT: &str = r#"#!/bin/sh
+set -eu
+read_rpc() {
+    IFS= read -r line
+    printf '%s\n' "$line" >> requests
+}
+read_rpc
+echo '{"id":1,"result":{}}'
+"#;
+
+async fn exchange(agent: AgentKind, script: &str, decision: &str) -> Vec<Value> {
+    let dir = std::env::temp_dir().join(format!("duo-peer-{}", uuid::Uuid::new_v4()));
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let fixture = Fixture(dir);
+    let peer = fixture.0.join("peer");
+    fs::write(&peer, format!("{INIT}{script}")).unwrap();
+    fs::set_permissions(&peer, fs::Permissions::from_mode(0o700)).unwrap();
+    let image = fixture.0.join("pic.png");
+    fs::write(&image, b"foo").unwrap();
+    let opts = RunOptions {
+        bin_path: peer.display().to_string(),
+        workspace: fixture.0.display().to_string(),
+        model: String::new(),
+        effort: String::new(),
+        safety: SafetyMode::Safe,
+        session_id: Some("old".into()),
+        prompt: "привет".into(),
+        images: vec![image.display().to_string()],
+        agy_orch_planner: None,
+        agy_orch_executor: None,
+    };
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (_cancel, cancel_rx) = watch::channel(false);
+    let (_steer, steer_rx) = mpsc::unbounded_channel();
+    let run = run_agent_turn(agent, opts, tx, cancel_rx, steer_rx);
+    let listen = async {
+        let mut events = Vec::new();
+        while let Some(ev) = rx.recv().await {
+            events.push(match ev {
+                BackendEvent::SessionId(a, s) if a == agent && s == "new" => "session",
+                BackendEvent::PromptSent => "prompt",
+                BackendEvent::RequestPermission(req) => {
+                    assert_eq!(req.agent, agent);
+                    assert!(req.options.iter().any(|o| o.id == decision && !o.is_allow));
+                    req.responder.send(Some(decision.to_owned())).unwrap();
+                    "permission"
+                }
+                BackendEvent::TextDelta(s) if s == "ответ" => "delta",
+                BackendEvent::Done { final_text } if final_text == "ответ" => "done",
+                other => panic!("unexpected event {other:?}"),
+            });
+        }
+        assert_eq!(events, ["session", "prompt", "permission", "delta", "done"]);
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(run, listen);
+    })
+    .await
+    .unwrap();
+    fs::read_to_string(fixture.0.join("requests"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn agy_resume_image_and_permission_roundtrip() {
+    let calls=exchange(AgentKind::Gemini,r#"
+read_rpc
+echo '{"id":2,"result":{"sessionId":"new"}}'
+read_rpc
+echo '{"id":3,"result":{}}'
+read_rpc
+echo '{"id":42,"method":"session/request_permission","params":{"toolCall":{"name":"fixture"}}}'
+read_rpc
+echo '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"ответ"}}}}'
+echo '{"id":4,"result":{}}'
+"#,"deny").await;
+    assert_eq!(calls[0]["method"], "initialize");
+    assert_eq!(calls[1]["method"], "session/resume");
+    assert_eq!(calls[1]["params"]["sessionId"], "old");
+    assert_eq!(calls[2]["params"]["modeId"], "accept-edits");
+    assert_eq!(calls[3]["method"], "session/prompt");
+    assert_eq!(
+        calls[3]["params"],
+        json!({"sessionId":"new","prompt":[
+        {"type":"image","mimeType":"image/png","data":"Zm9v"},{"type":"text","text":"привет"}]})
+    );
+    assert_eq!(
+        calls[4],
+        json!({"id":42,"jsonrpc":"2.0","result":{"outcome":{"outcome":"selected","optionId":"deny"}}})
+    );
+}
+
+#[tokio::test]
+async fn codex_resume_decline_and_ignore_wrong_turn() {
+    let calls=exchange(AgentKind::Gpt,r#"
+read_rpc
+read_rpc
+echo '{"id":2,"result":{"thread":{"id":"new"}}}'
+read_rpc
+echo '{"id":3,"result":{"turn":{"id":"active"}}}'
+echo '{"id":42,"method":"item/commandExecution/requestApproval","params":{"command":"fixture"}}'
+read_rpc
+echo '{"method":"item/agentMessage/delta","params":{"threadId":"new","turnId":"stale","delta":"bad"}}'
+echo '{"method":"item/agentMessage/delta","params":{"threadId":"old","turnId":"active","delta":"bad"}}'
+echo '{"method":"item/agentMessage/delta","params":{"threadId":"new","turnId":"active","delta":"ответ"}}'
+echo '{"method":"turn/completed","params":{"threadId":"new","turn":{"id":"active","status":"completed"}}}'
+"#,"decline").await;
+    assert_eq!(calls[0]["method"], "initialize");
+    assert_eq!(calls[1]["method"], "initialized");
+    assert_eq!(calls[2]["method"], "thread/resume");
+    assert_eq!(calls[2]["params"]["threadId"], "old");
+    assert_eq!(calls[2]["params"]["approvalPolicy"], "on-request");
+    assert_eq!(calls[2]["params"]["sandbox"], "workspace-write");
+    assert_eq!(calls[3]["method"], "turn/start");
+    assert_eq!(calls[3]["params"]["threadId"], "new");
+    assert!(calls[3]["params"]["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["type"] == "localImage" && v["path"].as_str().unwrap().ends_with("/pic.png")));
+    assert_eq!(
+        calls[4],
+        json!({"id":42,"jsonrpc":"2.0","result":{"decision":"decline"}})
+    );
+}

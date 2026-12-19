@@ -1,4 +1,6 @@
-use crate::app::*;
+use crate::app::state::App;
+use crossterm::event::{Event, KeyEventKind};
+
 impl App {
     pub(in crate::app) fn handle_term_event(&mut self, ev: Event) {
         match ev {

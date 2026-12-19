@@ -1,4 +1,6 @@
-use crate::app::*;
+use crate::app::state::App;
+use crate::types::ChatMode;
+
 impl App {
     pub(in crate::app) fn set_mode(&mut self, mode: ChatMode) {
         self.mode = mode;

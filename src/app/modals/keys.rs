@@ -1,4 +1,8 @@
-use crate::app::*;
+use crate::app::state::App;
+use crate::config::KeymapProfile;
+use crate::ui::keys_modal::KeysTab;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+
 impl App {
     pub(in crate::app) fn open_keys_modal(&mut self) {
         self.modals.keys_modal.open_with(&self.base_config);
@@ -80,17 +84,17 @@ impl App {
                     self.set_notice("Хоткеи сброшены к профилю Standard");
                 }
             }
-            KeyCode::Char('q' | 'й') if is_press => {
-                if self.modals.keys_modal.active_tab != KeysTab::Customize {
-                    if let Some(p) = self.modals.keys_modal.original_profile.take() {
-                        self.base_config.keymap_profile = p;
-                    }
-                    if let Some(c) = self.modals.keys_modal.original_custom.take() {
-                        self.base_config.custom_keybinds = c;
-                    }
-                    self.reload_project_config(false);
-                    self.modals.keys_modal.open = false;
+            KeyCode::Char('q' | 'й')
+                if is_press && self.modals.keys_modal.active_tab != KeysTab::Customize =>
+            {
+                if let Some(p) = self.modals.keys_modal.original_profile.take() {
+                    self.base_config.keymap_profile = p;
                 }
+                if let Some(c) = self.modals.keys_modal.original_custom.take() {
+                    self.base_config.custom_keybinds = c;
+                }
+                self.reload_project_config(false);
+                self.modals.keys_modal.open = false;
             }
             _ => {}
         }

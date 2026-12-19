@@ -1,8 +1,19 @@
 use crate::store::percent_decode;
 use crate::ui::Osc8Run;
+use crossterm::event::{
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+};
+use crossterm::execute;
+use crossterm::terminal::{
+    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+};
+use ratatui::backend::CrosstermBackend;
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::Terminal;
+use std::io;
 use std::path::Path;
 use std::process::Stdio;
+
 /// Normalize an OSC 8 URI: strip ASCII control characters and remove `#L...` fragments
 /// on local `file://` URLs when the fragment-stripped path exists on disk.
 fn osc8_uri(raw_url: &str) -> String {
@@ -189,6 +200,32 @@ pub(crate) fn set_pointer(out: &mut impl std::io::Write, want_pointer: bool) {
     };
     let _ = out.write_all(seq);
     let _ = out.flush();
+}
+pub(crate) fn restore_terminal() {
+    use std::io::Write;
+    let mut stdout = io::stdout();
+    let _ = stdout.write_all(b"\x1b]8;;\x1b\\\x1b]22;\x1b\\");
+    let _ = stdout.flush();
+    let _ = disable_raw_mode();
+    let _ = execute!(
+        stdout,
+        LeaveAlternateScreen,
+        DisableMouseCapture,
+        DisableBracketedPaste
+    );
+}
+
+pub(crate) fn enter_terminal() -> io::Result<Terminal<CrosstermBackend<io::Stdout>>> {
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    execute!(
+        stdout,
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        EnableBracketedPaste
+    )?;
+    let backend = CrosstermBackend::new(stdout);
+    Terminal::new(backend)
 }
 #[cfg(test)]
 mod tests {

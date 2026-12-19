@@ -1,4 +1,31 @@
-use super::*;
+use crate::theme::{InputBoxStyle, TasksStyle};
+use crate::ui::cache::MarkdownRenderCache;
+use crate::ui::chat_feed::render_chat_feed;
+use crate::ui::chat_list::render_chat_list_modal;
+use crate::ui::diff_modal::render_diff_modal;
+use crate::ui::input::{
+    layout_input_lines, render_completion_box, render_input_box, InputRenderResult,
+};
+use crate::ui::keys_modal::render_keys_modal;
+use crate::ui::model_picker::render_model_picker_modal;
+use crate::ui::overlays::{
+    render_permission_overlay, render_plan_confirm_overlay, render_question_overlay,
+};
+use crate::ui::panels::{
+    render_pending_images_bar, render_pinned_thinking_bar, render_queued_prompt_bar,
+    render_search_bar, render_tasks_panel,
+};
+use crate::ui::settings_modal::render_settings_modal;
+use crate::ui::status::render_status_bar;
+use crate::ui::theme_picker::render_theme_picker_modal;
+use crate::ui::usage_modal::render_usage_modal;
+use crate::ui::view::{FeedRenderResult, UiView};
+use ratatui::layout::{Constraint, Direction, Layout};
+use ratatui::style::Style;
+use ratatui::widgets::{Block, BorderType};
+use ratatui::Frame;
+use unicode_width::UnicodeWidthStr;
+
 pub fn render_app(
     f: &mut Frame,
     view: &UiView<'_>,

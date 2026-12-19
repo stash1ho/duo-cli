@@ -1,4 +1,15 @@
-use super::*;
+use crate::theme::{TasksStyle, Theme};
+use crate::types::{truncate_chars, TaskStatus};
+use crate::ui::effects::{shimmer_peak_color, shimmer_spans};
+use crate::ui::view::{ChatSearchView, UiView};
+use crate::ui::SPINNER_FRAMES;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+use ratatui::Frame;
+use unicode_width::UnicodeWidthStr;
+
 pub(super) fn render_search_bar(f: &mut Frame, area: Rect, sr: &ChatSearchView<'_>, t: &Theme) {
     if area.height == 0 || area.width < 12 {
         return;

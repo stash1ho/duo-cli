@@ -1,4 +1,11 @@
-use super::*;
+use crate::theme::Theme;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::Span;
+use ratatui::widgets::{Clear, Paragraph};
+use ratatui::Frame;
+use unicode_width::UnicodeWidthStr;
+
 pub(in crate::ui) fn resolve_feed_scroll(
     total_lines: usize,
     visible_h: usize,

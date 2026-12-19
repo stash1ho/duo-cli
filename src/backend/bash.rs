@@ -83,10 +83,10 @@ pub fn parse_plain_cd(
 
     let raw_target = if trimmed == "cd" {
         ""
-    } else if let Some(rest) = trimmed
-        .strip_prefix("cd ")
-        .or_else(|| trimmed.strip_prefix("cd\t"))
-    {
+    } else {
+        let rest = trimmed
+            .strip_prefix("cd ")
+            .or_else(|| trimmed.strip_prefix("cd\t"))?;
         let mut t = rest.trim();
         if let Some(after_dashdash) = t.strip_prefix("--") {
             if after_dashdash.is_empty() || after_dashdash.starts_with(char::is_whitespace) {
@@ -94,8 +94,6 @@ pub fn parse_plain_cd(
             }
         }
         t
-    } else {
-        return None;
     };
 
     if raw_target == "-" {
@@ -140,10 +138,7 @@ pub fn parse_plain_cd(
     }
 }
 
-async fn pump_lossy_lines<R: AsyncRead + Unpin>(
-    reader: R,
-    tx: mpsc::UnboundedSender<BashEvent>,
-) {
+async fn pump_lossy_lines<R: AsyncRead + Unpin>(reader: R, tx: mpsc::UnboundedSender<BashEvent>) {
     let mut br = BufReader::new(reader);
     let mut buf = Vec::with_capacity(1024);
     loop {
@@ -182,7 +177,9 @@ pub async fn run_bash_command(
     mut cancel_rx: watch::Receiver<bool>,
 ) {
     if *cancel_rx.borrow() {
-        let _ = tx.send(BashEvent::Error("Остановлено пользователем (Esc)".to_string()));
+        let _ = tx.send(BashEvent::Error(
+            "Остановлено пользователем (Esc)".to_string(),
+        ));
         return;
     }
 

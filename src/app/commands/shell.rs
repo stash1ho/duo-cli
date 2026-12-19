@@ -1,4 +1,10 @@
-use crate::app::*;
+use crate::app::state::{App, AppEvent};
+use crate::backend::bash::{parse_plain_cd, run_bash_command, BashEvent};
+use crate::complete::discover_local_skills;
+use crate::types::{truncate_chars, ChatMessage, MessageRole};
+use chrono::Utc;
+use tokio::sync::{mpsc, watch};
+
 impl App {
     pub(in crate::app) fn start_bash_command(&mut self, command: String) {
         if self.agent.busy_label.is_some() {

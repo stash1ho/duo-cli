@@ -1,4 +1,7 @@
-use super::*;
+use crate::types::AgentKind;
+use crate::ui::markdown::{LineWrapMeta, LinkSpan};
+use ratatui::text::Line;
+
 mod render;
 pub(super) use render::render_chat_feed;
 mod agy_tools;

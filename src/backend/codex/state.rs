@@ -1,14 +1,21 @@
-use super::*;
+use crate::backend::codex::parsing::parse_codex_plan_steps;
+use crate::backend::codex::tools::{
+    codex_tool_descriptor, extract_codex_file_diff, thought_update,
+};
+use crate::types::{BackendEvent, ToolCallUpdate, ToolCategory, ToolStatus};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+
 /// Incremental state while parsing `codex app-server --stdio` notifications.
 #[derive(Default)]
 pub(super) struct CodexAppState {
     pub(super) turn_id: Option<String>,
     pub(super) thoughts: HashMap<String, String>,
-    pub accumulated: String,
-    pub item_texts: HashMap<String, String>,
-    pub completed_messages: HashSet<String>,
-    pub seen_tools: HashSet<String>,
-    pub last_usage: Option<(u64, u64, u64)>,
+    pub(super) accumulated: String,
+    item_texts: HashMap<String, String>,
+    completed_messages: HashSet<String>,
+    seen_tools: HashSet<String>,
+    pub(super) last_usage: Option<(u64, u64, u64)>,
 }
 
 impl CodexAppState {
@@ -52,7 +59,11 @@ impl CodexAppState {
         }
     }
 
-    pub fn process_notification(&mut self, method: &str, params: &Value) -> Vec<BackendEvent> {
+    pub(super) fn process_notification(
+        &mut self,
+        method: &str,
+        params: &Value,
+    ) -> Vec<BackendEvent> {
         let mut events = Vec::new();
         match method {
             "turn/started" => self.record_turn(params),

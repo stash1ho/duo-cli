@@ -13,15 +13,7 @@ mod ui;
 
 use app::{App, AppEvent};
 use config::AppConfig;
-use crossterm::event::{
-    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-};
-use crossterm::execute;
-use crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
-};
-use ratatui::backend::CrosstermBackend;
-use ratatui::Terminal;
+use platform::{enter_terminal, restore_terminal};
 use std::env;
 use std::io;
 use std::path::PathBuf;
@@ -101,20 +93,6 @@ OPTIONS:\n  --dir <PATH>               Working directory for agents (default: cu
     Ok(out)
 }
 
-fn restore_terminal() {
-    use std::io::Write;
-    let mut stdout = io::stdout();
-    let _ = stdout.write_all(b"\x1b]8;;\x1b\\\x1b]22;\x1b\\");
-    let _ = stdout.flush();
-    let _ = disable_raw_mode();
-    let _ = execute!(
-        stdout,
-        LeaveAlternateScreen,
-        DisableMouseCapture,
-        DisableBracketedPaste
-    );
-}
-
 #[tokio::main]
 async fn main() -> io::Result<()> {
     let cli = match parse_args() {
@@ -142,26 +120,18 @@ async fn main() -> io::Result<()> {
         orig_hook(info);
     }));
 
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(
-        stdout,
-        EnterAlternateScreen,
-        EnableMouseCapture,
-        EnableBracketedPaste
-    )?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
-
+    let mut terminal = enter_terminal()?;
     let (tx, rx) = mpsc::unbounded_channel::<AppEvent>();
     let mut app = App::new(
         config,
         theme,
         workspace,
-        cli.mode,
-        cli.resume,
-        cli.continue_last,
-        cli.open_history,
+        app::StartupOptions {
+            mode: cli.mode,
+            resume: cli.resume,
+            continue_last: cli.continue_last,
+            open_history: cli.open_history,
+        },
         tx,
     );
     let run_res = app.run(&mut terminal, rx).await;

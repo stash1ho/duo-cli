@@ -1,4 +1,11 @@
-use super::*;
+use super::SERVER;
+use crate::backend::agy::tools::parse_acp_tool_summary;
+use crate::backend::shared::rpc::write_rpc;
+use crate::types::{AgentKind, BackendEvent, PermissionOption, PermissionRequest};
+use serde_json::{json, Value};
+use tokio::process::ChildStdin;
+use tokio::sync::{mpsc, oneshot, watch};
+
 pub(super) async fn permission_response(
     v: &Value,
     req_id: Value,
@@ -59,7 +66,8 @@ pub(super) async fn permission_response(
         r = &mut resp_rx => r.ok().flatten(),
         changed = cancel_rx.changed() => {
             if changed.is_ok() && *cancel_rx.borrow() {
-                let _ = write_rpc(SERVER,
+                let _ = write_rpc(
+                    SERVER,
                     stdin,
                     &json!({
                         "jsonrpc": "2.0",

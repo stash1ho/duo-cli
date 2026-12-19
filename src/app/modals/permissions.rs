@@ -1,4 +1,6 @@
-use crate::app::*;
+use crate::app::state::App;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+
 impl App {
     pub(in crate::app) fn handle_permission_key(&mut self, key: KeyEvent) {
         let is_press = key.kind == KeyEventKind::Press;

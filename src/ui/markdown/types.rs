@@ -1,4 +1,6 @@
-use super::*;
+use ratatui::style::Style;
+use ratatui::text::Line;
+
 /// How a visually wrapped line joins with the line immediately above it when copied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RowWrapJoin {
@@ -55,7 +57,7 @@ pub struct RenderedMarkdown {
     pub code_blocks: Vec<CodeBlockSpan>,
 }
 
-/// Render Markdown text into wrapped `Line<'static>` using the active `Theme`.
+/// Shared styles for parsing one block of inline content.
 #[derive(Clone, Copy)]
 pub(super) struct InlineStyles {
     pub(super) base: Style,

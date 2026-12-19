@@ -1,5 +1,17 @@
+use crate::config::AppConfig;
+use crate::theme::Theme;
+use crate::types::{
+    AgentKind, ChatMessage, ChatMode, DuoThread, MessageRole, OrchDirection, SafetyMode,
+};
+use crate::ui::cache::MarkdownRenderCache;
+use crate::ui::effects::shimmer_spans;
+use crate::ui::input::layout_input_lines;
+use crate::ui::layout::render_app;
+use crate::ui::markdown::RowWrapJoin;
+use crate::ui::view::{ChatSearchView, UiView};
+use ratatui::style::Color;
+
 use super::chat_feed::scrolling::resolve_feed_scroll;
-use super::*;
 
 #[test]
 fn test_layout_input_lines_exact_width_cursor_wraps() {
@@ -122,33 +134,20 @@ fn test_layout_input_lines_agy_indent_and_wrap_joins() {
     assert_eq!(second_para.indent_cols, 2);
 }
 
-#[test]
-fn terminal_frames_with_search_unicode_and_code() {
-    use ratatui::{backend::TestBackend, Terminal};
-    let theme = Theme::default();
-    let config = AppConfig {
-        show_response_stats: false,
-        ..AppConfig::default()
-    };
-    let mut thread = DuoThread::new("/work/example".into());
-    thread.messages = vec![
-        ChatMessage::basic(MessageRole::User, "界🙂 вопрос ".repeat(18)),
-        ChatMessage::basic(
-            MessageRole::Assistant(AgentKind::Gpt),
-            "**пример** [link](https://example.org)\n\n```rust\nlet n = 1;\n```",
-        ),
-    ];
-    for msg in &mut thread.messages {
-        msg.timestamp = chrono::DateTime::UNIX_EPOCH;
-    }
+fn with_view(
+    theme: &Theme,
+    config: &AppConfig,
+    thread: &DuoThread,
+    inspect: impl FnOnce(UiView<'_>),
+) {
     let view = UiView {
-        thread: &thread,
+        thread,
         mode: ChatMode::Gpt,
         bash_mode: false,
         orch_dir: OrchDirection::GeminiToGpt,
         safety: SafetyMode::Safe,
-        config: &config,
-        theme: &theme,
+        config,
+        theme,
         quota: &Default::default(),
         input_lines: &["ввод 🐈".into()],
         cursor_row: 0,
@@ -189,38 +188,156 @@ fn terminal_frames_with_search_unicode_and_code() {
         input_key_selection: None,
         notice: None,
     };
-    let mut cache = MarkdownRenderCache::default();
-    let mut frames = Vec::new();
-    for (width, height) in [(80, 24), (120, 40), (160, 50)] {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        for _ in 0..2 {
-            terminal
-                .draw(|f| {
-                    let result = render_app(f, &view, &mut cache);
-                    assert!(!result.search_matches.is_empty());
-                    assert!(!result.copy_blocks.is_empty());
-                    assert!(!result.links.is_empty());
-                })
-                .unwrap();
-            // FNV-1a over the entire cell grid, including styles.
-            frames.push(
-                format!("{:?}", terminal.backend().buffer().content)
-                    .bytes()
-                    .fold(0xcbf29ce484222325u64, |h, b| {
-                        (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
-                    }),
-            );
+    inspect(view);
+}
+fn frame_hash(cells: &[ratatui::buffer::Cell]) -> u64 {
+    format!("{cells:?}")
+        .bytes()
+        .fold(0xcbf29ce484222325u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        })
+}
+fn fixed_config() -> AppConfig {
+    AppConfig {
+        show_response_stats: false,
+        codex_model: "gpt-6.2-sol".into(),
+        codex_effort: "high".into(),
+        agy_model: "gemini-4-neon-high".into(),
+        agy_effort: "high".into(),
+        ..AppConfig::default()
+    }
+}
+#[test]
+fn terminal_frames_with_search_unicode_and_code() {
+    use ratatui::{backend::TestBackend, Terminal};
+    let theme = Theme::default();
+    let config = fixed_config();
+    let mut thread = DuoThread::new("/work/example".into());
+    thread.messages = vec![
+        ChatMessage::basic(MessageRole::User, "界🙂 вопрос ".repeat(18)),
+        ChatMessage::basic(
+            MessageRole::Assistant(AgentKind::Gpt),
+            "**пример** [link](https://example.org)\n\n```rust\nlet n = 1;\n```",
+        ),
+    ];
+    for msg in &mut thread.messages {
+        msg.timestamp = chrono::DateTime::UNIX_EPOCH;
+    }
+    with_view(&theme, &config, &thread, |view| {
+        let mut cache = MarkdownRenderCache::default();
+        let mut frames = Vec::new();
+        for (width, height) in [(80, 24), (120, 40), (160, 50)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            for _ in 0..2 {
+                terminal
+                    .draw(|f| {
+                        let result = render_app(f, &view, &mut cache);
+                        assert!(!result.search_matches.is_empty());
+                        assert!(!result.copy_blocks.is_empty());
+                        assert!(!result.links.is_empty());
+                    })
+                    .unwrap();
+                // FNV-1a over the entire cell grid, including styles.
+                frames.push(frame_hash(&terminal.backend().buffer().content));
+            }
         }
+        assert_eq!(
+            frames,
+            [
+                3449582066648944875,
+                3449582066648944875,
+                7756137659533419471,
+                7756137659533419471,
+                2714315383014468841,
+                2714315383014468841
+            ]
+        );
+    });
+}
+
+#[test]
+fn tool_and_shell_frames_across_styles() {
+    use crate::theme::{ThemePreset, ToolStyle};
+    use crate::types::{ToolCategory, ToolStatus};
+    use ratatui::{backend::TestBackend, Terminal};
+    let config = fixed_config();
+    let mut thread = DuoThread::new("/work/example".into());
+    thread.messages.push(ChatMessage::basic(
+        MessageRole::Bash {
+            command: "echo привет".into(),
+            exit_code: Some(0),
+        },
+        "привет",
+    ));
+    thread.messages.push(ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gemini),
+        "# Title\n> [!NOTE] Note\n> quote\n- пример\n\n| left | right |\n|---|---|\n| 界 | xyz |",
+    ));
+    for (i, cat) in [
+        ToolCategory::Explore,
+        ToolCategory::Explore,
+        ToolCategory::Command,
+        ToolCategory::Edit,
+        ToolCategory::Thought,
+        ToolCategory::Other,
+        ToolCategory::Command,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut msg = ChatMessage::basic(
+            MessageRole::Tool(AgentKind::Gemini),
+            format!("agy: action {i}"),
+        );
+        msg.tool_category = Some(cat);
+        msg.tool_status = Some(if i == 6 {
+            ToolStatus::Running
+        } else {
+            ToolStatus::Success
+        });
+        if cat == ToolCategory::Edit {
+            msg.tool_diff = Some("- old\n+ new".into());
+        }
+        thread.messages.push(msg);
+    }
+    for msg in &mut thread.messages {
+        msg.timestamp = chrono::DateTime::UNIX_EPOCH;
+    }
+    let mut hashes = Vec::new();
+    for (preset, style) in [
+        (ThemePreset::Agy, ToolStyle::Agy),
+        (ThemePreset::Codex, ToolStyle::Tree),
+        (ThemePreset::Midnight, ToolStyle::Detailed),
+    ] {
+        let mut theme = Theme::from_preset(preset);
+        theme.tool_style = style;
+        with_view(&theme, &config, &thread, |mut view| {
+            view.busy_label = Some("working");
+            view.busy_elapsed_secs = Some(7);
+            view.spinner_tick = 2;
+            let mut cache = MarkdownRenderCache::default();
+            let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+            for expanded in [false, true] {
+                view.show_tool_details = expanded;
+                terminal
+                    .draw(|f| {
+                        let result = render_app(f, &view, &mut cache);
+                        assert!(result.copy_blocks.iter().any(|b| b.text.contains("привет")));
+                    })
+                    .unwrap();
+                hashes.push(frame_hash(&terminal.backend().buffer().content));
+            }
+        });
     }
     assert_eq!(
-        frames,
+        hashes,
         [
-            3449582066648944875,
-            3449582066648944875,
-            7756137659533419471,
-            7756137659533419471,
-            2714315383014468841,
-            2714315383014468841
+            7104545111448418303,
+            17752595167309973747,
+            5316291410481112678,
+            5935207589358190089,
+            12519194207822059372,
+            12519194207822059372
         ]
     );
 }

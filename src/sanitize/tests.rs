@@ -1,4 +1,3 @@
-
 use super::sanitize_agent_output;
 
 #[test]

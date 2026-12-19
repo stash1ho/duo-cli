@@ -1,4 +1,14 @@
-use super::*;
+use crate::theme::{ThemePreset, UserMessageStyle};
+use crate::types::{truncate_chars, AgentKind, ChatMessage, MessageRole};
+use crate::ui::cache::MarkdownRenderCache;
+use crate::ui::chat_feed::{DotAnchor, FeedCopyBlock, FeedLines};
+use crate::ui::markdown;
+use crate::ui::markdown::{CodeBlockSpan, LineWrapMeta, LinkSpan, RowWrapJoin};
+use crate::ui::view::UiView;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthStr;
+
 fn pad_surface_line(
     mut spans: Vec<Span<'static>>,
     target_w: usize,
@@ -145,6 +155,7 @@ impl FeedLines {
         }
         feed
     }
+
     fn user(&mut self, view: &UiView<'_>, content_width: usize, msg: &ChatMessage) {
         let t = view.theme;
         let agy_flush = t.preset == ThemePreset::Agy;
@@ -245,6 +256,7 @@ impl FeedLines {
         self.lines.push(Line::from(""));
         self.line_meta.push(LineWrapMeta::default());
     }
+
     fn assistant(
         &mut self,
         view: &UiView<'_>,
@@ -356,6 +368,7 @@ impl FeedLines {
         self.lines.push(Line::from(""));
         self.line_meta.push(LineWrapMeta::default());
     }
+
     fn bash(
         &mut self,
         view: &UiView<'_>,

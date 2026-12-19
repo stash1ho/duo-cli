@@ -1,4 +1,17 @@
-use super::*;
+use super::{links, scrolling, search, selection};
+use crate::theme::Theme;
+use crate::types::{truncate_chars, AgentKind};
+use crate::ui::cache::MarkdownRenderCache;
+use crate::ui::chat_feed::{DotAnchor, FeedLines};
+use crate::ui::selection::highlight_mouse_rect_selection;
+use crate::ui::view::{FeedRenderResult, UiView};
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::Frame;
+use unicode_width::UnicodeWidthStr;
+
 pub(in crate::ui) fn render_chat_feed(
     f: &mut Frame,
     area: Rect,

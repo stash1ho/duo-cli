@@ -1,4 +1,10 @@
-use crate::app::*;
+use crate::app::state::{App, SelectionTarget, TextSelection};
+use crate::config::LinkClickMode;
+use crate::platform::spawn_open_link;
+use crate::ui::keys_modal::KeysTab;
+use crate::ui::markdown::short_link_label;
+use crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
+
 impl App {
     pub(in crate::app) fn update_hovered_link(&mut self) {
         let modal_open = self.modals.chat_list.open
@@ -136,6 +142,7 @@ impl App {
             _ => {}
         }
     }
+
     fn mouse_down(&mut self, m: crossterm::event::MouseEvent) {
         if let Some(bar) = self.scroll.bottom_bar {
             if m.column >= bar.x && m.column < bar.x + bar.width && m.row == bar.y {

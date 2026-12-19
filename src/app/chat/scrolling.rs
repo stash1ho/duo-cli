@@ -1,4 +1,5 @@
-use crate::app::*;
+use crate::app::state::App;
+
 impl App {
     pub(in crate::app) fn scroll_up(&mut self, lines: usize) {
         if self.scroll.max == 0 || lines == 0 {

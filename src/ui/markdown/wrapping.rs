@@ -1,4 +1,9 @@
-use super::*;
+use crate::ui::markdown::types::{InlineSeg, LinkSpan, RowWrapJoin};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthChar;
+use unicode_width::UnicodeWidthStr;
+
 #[derive(Clone)]
 struct WordPart {
     text: String,

@@ -1,12 +1,26 @@
-use super::*;
-pub fn threads_dir() -> PathBuf {
+use crate::store::metadata::{chat_entry_key, load_chat_meta};
+use crate::store::native::{
+    format_ts_local, native_agy_mtime, native_codex_mtime, parse_agy_conversations_table,
+};
+use crate::store::workspaces::{
+    format_rfc3339_local, load_agy_workspaces, load_codex_workspaces, normalize_workspace_path,
+};
+use crate::types::{ChatListEntry, DuoThread, ThreadKind};
+use chrono::Utc;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use tokio::process::Command;
+
+fn threads_dir() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("duo")
         .join("threads")
 }
 
-pub fn delete_duo_thread(thread_id: &str) -> std::io::Result<()> {
+pub(crate) fn delete_duo_thread(thread_id: &str) -> std::io::Result<()> {
     let path = threads_dir().join(format!("{thread_id}.json"));
     if path.exists() {
         fs::remove_file(path)?;
@@ -14,7 +28,7 @@ pub fn delete_duo_thread(thread_id: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn fork_thread(src: &DuoThread, custom_title: Option<&str>) -> DuoThread {
+pub(crate) fn fork_thread(src: &DuoThread, custom_title: Option<&str>) -> DuoThread {
     let now = Utc::now();
     let title = match custom_title.map(str::trim).filter(|s| !s.is_empty()) {
         Some(t) => t.to_string(),
@@ -35,13 +49,13 @@ pub fn fork_thread(src: &DuoThread, custom_title: Option<&str>) -> DuoThread {
     }
 }
 
-pub fn is_empty_thread(thread: &DuoThread) -> bool {
+pub(crate) fn is_empty_thread(thread: &DuoThread) -> bool {
     thread.messages.is_empty()
         && thread.agy_session_id.is_none()
         && thread.codex_session_id.is_none()
 }
 
-pub fn save_thread(thread: &DuoThread) -> std::io::Result<()> {
+pub(crate) fn save_thread(thread: &DuoThread) -> std::io::Result<()> {
     let dir = threads_dir();
     let path = dir.join(format!("{}.json", thread.id));
     if is_empty_thread(thread) {
@@ -51,20 +65,19 @@ pub fn save_thread(thread: &DuoThread) -> std::io::Result<()> {
         return Ok(());
     }
     fs::create_dir_all(&dir)?;
-    let json = serde_json::to_string_pretty(thread)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    let json = serde_json::to_string_pretty(thread).map_err(std::io::Error::other)?;
     let tmp = dir.join(format!("{}.json.tmp", thread.id));
     fs::write(&tmp, json)?;
     fs::rename(&tmp, &path)
 }
 
-pub fn load_duo_thread(id: &str) -> Option<DuoThread> {
+pub(crate) fn load_duo_thread(id: &str) -> Option<DuoThread> {
     let path = threads_dir().join(format!("{id}.json"));
     let raw = fs::read_to_string(path).ok()?;
     serde_json::from_str::<DuoThread>(&raw).ok()
 }
 
-pub fn list_duo_threads() -> Vec<DuoThread> {
+fn list_duo_threads() -> Vec<DuoThread> {
     let dir = threads_dir();
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -88,7 +101,7 @@ pub fn list_duo_threads() -> Vec<DuoThread> {
 }
 
 /// Merge duo threads with native `agy` and `codex` local conversations.
-pub async fn list_all_chats(agy_bin: &str) -> Vec<ChatListEntry> {
+pub(crate) async fn list_all_chats(agy_bin: &str) -> Vec<ChatListEntry> {
     let mut entries = Vec::new();
     let mut linked_agy: HashMap<String, usize> = HashMap::new();
     let mut linked_codex: HashMap<String, usize> = HashMap::new();

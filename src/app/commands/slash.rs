@@ -1,4 +1,9 @@
-use crate::app::*;
+use crate::app::state::App;
+use crate::config::{write_project_config_template, BusySendMode};
+use crate::store::{fork_thread, save_thread_export};
+use crate::theme::{Theme, ThemePreset};
+use crate::types::{ChatMode, OrchDirection, SafetyMode};
+
 impl App {
     pub(in crate::app) fn handle_slash_command(&mut self, cmd: &str) {
         let mut parts = cmd.split_whitespace();

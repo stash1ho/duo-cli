@@ -3,14 +3,7 @@ use crate::store::{
     compose_agy_model_id, default_agy_role_effort, is_agy_orchestrator_model,
     resolve_agy_orchestrator_acp_id, split_agy_model_effort,
 };
-use crate::theme::Theme;
-use crate::types::{truncate_chars, AgentKind, ModelOption};
-use crate::ui::chat_list::centered_rect;
-use ratatui::layout::{Constraint, Direction, Layout};
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph};
-use ratatui::Frame;
+use crate::types::{AgentKind, ModelOption};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OrchPickerField {

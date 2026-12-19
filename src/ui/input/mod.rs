@@ -1,4 +1,3 @@
-use super::*;
 mod completion;
 mod layout;
 mod render;

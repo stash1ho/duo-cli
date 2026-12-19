@@ -1,4 +1,11 @@
-use super::*;
+use crate::store::native::file_mtime_utc;
+use crate::types::{AgentKind, ChatListEntry, ChatMessage, MessageRole, ThreadKind};
+use chrono::TimeZone;
+use chrono::{DateTime, Local, Utc};
+use serde_json::Value;
+use std::fs;
+use std::path::PathBuf;
+
 fn agy_transcript_path(conv_id: &str) -> Option<PathBuf> {
     let logs = dirs::home_dir()?
         .join(".gemini/antigravity-cli/brain")
@@ -19,7 +26,7 @@ pub(in crate::store) fn native_agy_mtime(conv_id: &str) -> Option<DateTime<Utc>>
     agy_transcript_path(conv_id).and_then(|p| file_mtime_utc(&p))
 }
 
-pub fn parse_agy_conversations_table(raw: &str) -> Vec<ChatListEntry> {
+pub(in crate::store) fn parse_agy_conversations_table(raw: &str) -> Vec<ChatListEntry> {
     let mut out = Vec::new();
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -65,7 +72,7 @@ pub fn parse_agy_conversations_table(raw: &str) -> Vec<ChatListEntry> {
 }
 
 /// Strip `<USER_REQUEST>...</USER_REQUEST>` wrapper from AGY transcript inputs.
-pub fn clean_user_request_tags(raw: &str) -> String {
+pub(in crate::store) fn clean_user_request_tags(raw: &str) -> String {
     if let Some(start) = raw.find("<USER_REQUEST>") {
         let after = &raw[start + "<USER_REQUEST>".len()..];
         if let Some(end) = after.find("</USER_REQUEST>") {
@@ -77,7 +84,7 @@ pub fn clean_user_request_tags(raw: &str) -> String {
 }
 
 /// Load message history from a native AGY conversation transcript (full log preferred).
-pub fn load_native_agy_messages(conv_id: &str) -> Vec<ChatMessage> {
+pub(crate) fn load_native_agy_messages(conv_id: &str) -> Vec<ChatMessage> {
     let Some(path) = agy_transcript_path(conv_id) else {
         return Vec::new();
     };
@@ -87,7 +94,7 @@ pub fn load_native_agy_messages(conv_id: &str) -> Vec<ChatMessage> {
     parse_agy_transcript_jsonl(&raw)
 }
 
-pub fn parse_agy_transcript_jsonl(raw: &str) -> Vec<ChatMessage> {
+pub(in crate::store) fn parse_agy_transcript_jsonl(raw: &str) -> Vec<ChatMessage> {
     let mut msgs = Vec::new();
     for line in raw.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else {

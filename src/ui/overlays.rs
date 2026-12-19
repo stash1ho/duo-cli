@@ -1,4 +1,13 @@
-use super::*;
+use crate::theme::Theme;
+use crate::types::truncate_chars;
+use crate::ui::view::{PermissionOverlayView, PlanConfirmOverlayView, QuestionOverlayView};
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
+use ratatui::Frame;
+use unicode_width::UnicodeWidthStr;
+
 pub(super) fn render_plan_confirm_overlay(
     f: &mut Frame,
     area: Rect,

@@ -1,4 +1,14 @@
-use super::*;
+use crate::app::state::{AppEvent, QueuedPrompt};
+use crate::backend::bash::BashEvent;
+use crate::config::{KeymapProfile, NewChatModePolicy};
+use crate::orchestrator::OrchEvent;
+use crate::types::{AgentKind, BackendEvent, ChatMessage, ChatMode, MessageRole, SafetyMode};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Rect;
+use tokio::sync::watch;
+
+use super::fixtures::make_test_app;
+
 #[test]
 fn test_scroll_up_stays_anchored_on_growth_and_reattaches() {
     let mut app = make_test_app();

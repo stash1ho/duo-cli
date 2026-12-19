@@ -1,6 +1,11 @@
-use super::*;
+use crate::types::ModelOption;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::fs;
+use tokio::process::Command;
+
 /// Load selectable Codex models from `~/.codex/models_cache.json`.
-pub fn load_codex_models() -> Vec<ModelOption> {
+pub(crate) fn load_codex_models() -> Vec<ModelOption> {
     let Some(home) = dirs::home_dir() else {
         return fallback_codex_models();
     };
@@ -97,7 +102,7 @@ fn fallback_codex_models() -> Vec<ModelOption> {
 }
 
 /// Load selectable AGY models via `agy models` (with safe fallback).
-pub async fn load_agy_models(agy_bin: &str) -> Vec<ModelOption> {
+pub(crate) async fn load_agy_models(agy_bin: &str) -> Vec<ModelOption> {
     if let Ok(out) = Command::new(agy_bin).arg("models").output().await {
         if out.status.success() {
             let stdout = String::from_utf8_lossy(&out.stdout);
@@ -110,11 +115,11 @@ pub async fn load_agy_models(agy_bin: &str) -> Vec<ModelOption> {
     fallback_agy_models()
 }
 
-pub const AGY_ORCHESTRATOR_MODEL_ID: &str = "orchestrator";
+pub(crate) const AGY_ORCHESTRATOR_MODEL_ID: &str = "orchestrator";
 const AGY_EFFORT_ORDER: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
 /// Return true if `model_id` (or display string) selects AGY's Orchestrator bundle.
-pub fn is_agy_orchestrator_model(model_id: &str) -> bool {
+pub(crate) fn is_agy_orchestrator_model(model_id: &str) -> bool {
     let lower = model_id.trim().to_ascii_lowercase();
     lower == AGY_ORCHESTRATOR_MODEL_ID
         || lower == "gemini-pro-orchestrator"
@@ -123,7 +128,7 @@ pub fn is_agy_orchestrator_model(model_id: &str) -> bool {
 }
 
 /// Resolve an AGY ACP `model` ID matching the selected Orchestrator Planner family.
-pub fn resolve_agy_orchestrator_acp_id(planner_base: &str) -> &'static str {
+pub(crate) fn resolve_agy_orchestrator_acp_id(planner_base: &str) -> &'static str {
     let lower = planner_base.trim().to_ascii_lowercase();
     if lower.starts_with("gemini-4-carbon") {
         "gemini-pro-orchestrator"
@@ -135,7 +140,7 @@ pub fn resolve_agy_orchestrator_acp_id(planner_base: &str) -> &'static str {
 }
 
 /// Default thinking effort for AGY models and Orchestrator sub-roles (`high` if available, else highest).
-pub fn default_agy_role_effort(efforts: &[String]) -> String {
+pub(crate) fn default_agy_role_effort(efforts: &[String]) -> String {
     if efforts.iter().any(|e| e == "high") {
         "high".to_string()
     } else {
@@ -144,7 +149,7 @@ pub fn default_agy_role_effort(efforts: &[String]) -> String {
 }
 
 /// Split trailing effort suffix (`-low`, `-medium`, `-high`, `-xhigh`, `-max`) from an AGY model ID.
-pub fn split_agy_model_effort(model_id: &str) -> (String, Option<String>) {
+pub(crate) fn split_agy_model_effort(model_id: &str) -> (String, Option<String>) {
     for eff in AGY_EFFORT_ORDER {
         let suffix = format!("-{eff}");
         if let Some(base) = model_id.strip_suffix(&suffix) {
@@ -157,7 +162,7 @@ pub fn split_agy_model_effort(model_id: &str) -> (String, Option<String>) {
 }
 
 /// Compose the full AGY model ID from base ID and effort (when the model supports efforts).
-pub fn compose_agy_model_id(base_id: &str, effort: &str, has_efforts: bool) -> String {
+pub(crate) fn compose_agy_model_id(base_id: &str, effort: &str, has_efforts: bool) -> String {
     if has_efforts && !effort.trim().is_empty() {
         format!("{base_id}-{effort}")
     } else {
@@ -174,7 +179,7 @@ fn strip_display_effort_suffix(display: &str) -> String {
     display.trim().to_string()
 }
 
-pub fn parse_agy_models_output(raw: &str) -> Vec<ModelOption> {
+pub(super) fn parse_agy_models_output(raw: &str) -> Vec<ModelOption> {
     let mut order: Vec<String> = Vec::new();
     let mut groups: HashMap<String, ModelOption> = HashMap::new();
 
@@ -252,7 +257,7 @@ pub fn parse_agy_models_output(raw: &str) -> Vec<ModelOption> {
     out
 }
 
-pub fn fallback_agy_models() -> Vec<ModelOption> {
+pub(crate) fn fallback_agy_models() -> Vec<ModelOption> {
     let gem_effs = vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()];
     let claude_effs = vec!["low".into(), "medium".into(), "high".into()];
     vec![

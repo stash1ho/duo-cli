@@ -1,4 +1,10 @@
-use crate::app::*;
+use crate::app::state::{ActivePlanConfirmOverlay, App};
+use crate::config::TasksPanelBehavior;
+use crate::orchestrator::OrchEvent;
+use crate::platform::maybe_notify_user;
+use crate::types::{truncate_chars, ChatMessage, MessageRole};
+use chrono::Utc;
+
 impl App {
     pub(super) fn orch_event(&mut self, turn_id: u64, oev: OrchEvent) {
         if turn_id != self.agent.active_turn_id {

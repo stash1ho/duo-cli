@@ -1,3 +1,4 @@
+use crate::config::{ChatKindFilter, ChatScope};
 use crate::store::normalize_workspace_path;
 use crate::theme::Theme;
 use crate::types::{truncate_chars, ChatListEntry, ThreadKind};
@@ -6,78 +7,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph};
 use ratatui::Frame;
-use serde::{Deserialize, Serialize};
 use std::path::Path;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum ChatScope {
-    #[default]
-    CurrentDir,
-    AllPc,
-}
-
-impl ChatScope {
-    pub fn toggle(&self) -> Self {
-        match self {
-            ChatScope::CurrentDir => ChatScope::AllPc,
-            ChatScope::AllPc => ChatScope::CurrentDir,
-        }
-    }
-
-    pub fn label(&self) -> &'static str {
-        match self {
-            ChatScope::CurrentDir => "Текущая папка",
-            ChatScope::AllPc => "Все на ПК",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum ChatKindFilter {
-    #[default]
-    All,
-    Mix,
-    Gemini,
-    ChatGpt,
-}
-
-impl ChatKindFilter {
-    pub fn next(&self) -> Self {
-        match self {
-            ChatKindFilter::All => ChatKindFilter::Mix,
-            ChatKindFilter::Mix => ChatKindFilter::Gemini,
-            ChatKindFilter::Gemini => ChatKindFilter::ChatGpt,
-            ChatKindFilter::ChatGpt => ChatKindFilter::All,
-        }
-    }
-
-    pub fn prev(&self) -> Self {
-        match self {
-            ChatKindFilter::All => ChatKindFilter::ChatGpt,
-            ChatKindFilter::Mix => ChatKindFilter::All,
-            ChatKindFilter::Gemini => ChatKindFilter::Mix,
-            ChatKindFilter::ChatGpt => ChatKindFilter::Gemini,
-        }
-    }
-
-    pub fn label(&self) -> &'static str {
-        match self {
-            ChatKindFilter::All => "Все",
-            ChatKindFilter::Mix => "MIX",
-            ChatKindFilter::Gemini => "Gemini",
-            ChatKindFilter::ChatGpt => "ChatGPT",
-        }
-    }
-
-    pub fn matches(&self, kind: ThreadKind) -> bool {
-        match self {
-            ChatKindFilter::All => true,
-            ChatKindFilter::Mix => kind == ThreadKind::Mix,
-            ChatKindFilter::Gemini => kind == ThreadKind::Agy,
-            ChatKindFilter::ChatGpt => kind == ThreadKind::Gpt,
-        }
-    }
-}
 
 #[derive(Debug, Default)]
 pub struct ChatListState {
@@ -117,14 +47,14 @@ impl ChatListState {
         self.items
             .iter()
             .filter(|e| {
-                if self.scope == ChatScope::CurrentDir && !cur_ws.is_empty() {
-                    if !e
+                if self.scope == ChatScope::CurrentDir
+                    && !cur_ws.is_empty()
+                    && !e
                         .workspaces
                         .iter()
                         .any(|w| normalize_workspace_path(w) == cur_ws)
-                    {
-                        return false;
-                    }
+                {
+                    return false;
                 }
                 if !self.kind_filter.matches(e.kind) {
                     return false;
@@ -444,13 +374,15 @@ mod tests {
 
     #[test]
     fn test_chat_list_scope_and_kind_filters() {
-        let mut st = ChatListState::default();
-        st.current_workspace = "/home/user/proj".into();
-        st.items = vec![
-            mk_entry("1", ThreadKind::Mix, "/home/user/proj"),
-            mk_entry("2", ThreadKind::Agy, "/home/user/proj"),
-            mk_entry("3", ThreadKind::Gpt, "/home/user/other"),
-        ];
+        let mut st = ChatListState {
+            current_workspace: "/home/user/proj".into(),
+            items: vec![
+                mk_entry("1", ThreadKind::Mix, "/home/user/proj"),
+                mk_entry("2", ThreadKind::Agy, "/home/user/proj"),
+                mk_entry("3", ThreadKind::Gpt, "/home/user/other"),
+            ],
+            ..Default::default()
+        };
 
         // Default: CurrentDir + All -> 2 items
         assert_eq!(st.filtered().len(), 2);
@@ -469,9 +401,11 @@ mod tests {
 
     #[test]
     fn test_cyrillic_search_and_clamped_selection() {
-        let mut st = ChatListState::default();
-        st.current_workspace = "/tmp".into();
-        st.scope = ChatScope::AllPc;
+        let mut st = ChatListState {
+            current_workspace: "/tmp".into(),
+            scope: ChatScope::AllPc,
+            ..Default::default()
+        };
         let mut e = mk_entry("99", ThreadKind::Gpt, "/tmp");
         e.title = "Криптография практика".into();
         st.items = vec![e];

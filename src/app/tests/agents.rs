@@ -1,4 +1,12 @@
-use super::*;
+use crate::app::agents::lifecycle::{compute_effective_tps, estimate_tokens};
+use crate::app::state::AppEvent;
+use crate::config::BusySendMode;
+use crate::types::{AgentKind, BackendEvent, ChatMessage, ChatMode, MessageRole, ToolCallUpdate};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use tokio::sync::mpsc;
+
+use super::fixtures::make_test_app;
+
 #[test]
 fn test_compute_effective_tps_single_chunk_vs_stream() {
     // Short fast Cyrillic streamed reply (~12 tokens over 0.14s after 9.3s startup/TTFT)

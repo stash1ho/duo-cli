@@ -30,12 +30,10 @@ pub fn short_link_label(url: &str) -> String {
 }
 
 fn chars_match_prefix(chars: &[char], idx: usize, prefix: &str) -> bool {
-    let mut k = idx;
-    for expected in prefix.chars() {
+    for (k, expected) in (idx..).zip(prefix.chars()) {
         if chars.get(k) != Some(&expected) {
             return false;
         }
-        k += 1;
     }
     true
 }
@@ -106,8 +104,8 @@ pub(super) fn try_parse_link(
     }
     let mut depth = 1usize;
     let mut close_paren = None;
-    for k in close_bracket + 2..chars.len() {
-        match chars[k] {
+    for (k, ch) in chars.iter().enumerate().skip(close_bracket + 2) {
+        match ch {
             '(' => depth += 1,
             ')' => {
                 depth -= 1;

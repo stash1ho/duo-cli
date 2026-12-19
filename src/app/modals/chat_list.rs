@@ -1,4 +1,10 @@
-use crate::app::*;
+use crate::app::state::{App, AppEvent};
+use crate::store::{
+    chat_entry_key, delete_duo_thread, list_all_chats, load_chat_meta, load_duo_thread,
+    save_chat_meta, save_thread,
+};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
 impl App {
     pub(in crate::app) fn handle_chat_list_key(&mut self, key: KeyEvent) {
         let is_press = key.kind == KeyEventKind::Press;
@@ -192,13 +198,12 @@ impl App {
                 }
                 self.modals.chat_list.open = false;
             }
-            KeyCode::Char(c) => {
+            KeyCode::Char(c)
                 if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && !key.modifiers.contains(KeyModifiers::ALT)
-                {
-                    self.modals.chat_list.query.push(c);
-                    self.modals.chat_list.selected = 0;
-                }
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                self.modals.chat_list.query.push(c);
+                self.modals.chat_list.selected = 0;
             }
             _ => {}
         }

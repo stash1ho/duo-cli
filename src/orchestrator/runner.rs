@@ -1,6 +1,9 @@
 use super::delegation::planned_task;
 use super::phases::{confirm_plan, emit_orch_tasks, model_and_effort, Phases};
-use super::*;
+use super::{extract_delegate_block, OrchEvent, OrchRequest, PlanDecision};
+use crate::backend::RunOptions;
+use crate::types::{truncate_chars, AgentKind, BackendEvent, SafetyMode, TaskStatus};
+use tokio::sync::{mpsc, watch};
 
 pub(super) async fn run_with_backend<B>(
     req: OrchRequest,

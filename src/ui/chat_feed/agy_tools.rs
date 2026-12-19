@@ -1,5 +1,27 @@
-use super::tools::*;
-use super::*;
+use crate::types::{truncate_chars, ChatMessage, ToolCategory, ToolStatus};
+use crate::ui::chat_feed::tools::{
+    infer_tool_category, infer_tool_status, push_inline_diff_preview, strip_prefix, tool_dot_span,
+};
+use crate::ui::chat_feed::FeedLines;
+use crate::ui::effects::{shimmer_peak_color, shimmer_spans};
+use crate::ui::markdown::{LineWrapMeta, RowWrapJoin};
+use crate::ui::view::UiView;
+use crate::ui::{markdown, SPINNER_FRAMES};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthStr;
+
+struct ToolAnimation {
+    spinner_frame: &'static str,
+    peak_color: ratatui::style::Color,
+}
+
+struct AgyFeedRow {
+    status: ToolStatus,
+    cat: ToolCategory,
+    count: usize,
+    rows: Vec<(Line<'static>, LineWrapMeta)>,
+}
 impl FeedLines {
     pub(super) fn agy_tools(
         &mut self,
@@ -9,15 +31,11 @@ impl FeedLines {
         is_active_tail_group: bool,
     ) {
         let t = view.theme;
-        struct AgyFeedRow {
-            status: ToolStatus,
-            cat: ToolCategory,
-            count: usize,
-            rows: Vec<(Line<'static>, LineWrapMeta)>,
-        }
         let mut agy_rows: Vec<AgyFeedRow> = Vec::new();
-        let spinner_frame = SPINNER_FRAMES[view.spinner_tick % SPINNER_FRAMES.len()];
-        let peak_color = shimmer_peak_color(t);
+        let animation = ToolAnimation {
+            spinner_frame: SPINNER_FRAMES[view.spinner_tick % SPINNER_FRAMES.len()],
+            peak_color: shimmer_peak_color(t),
+        };
         let mut idx = 0usize;
         while idx < group.len() {
             let item = &group[idx];
@@ -47,231 +65,29 @@ impl FeedLines {
                     idx += 1;
                 }
                 let run = &group[run_start..idx];
-                let count = run.len();
-                let verb = match (cat, run_status == ToolStatus::Running) {
-                    (ToolCategory::Explore, true) => "Exploring",
-                    (ToolCategory::Explore, false) => "Explored",
-                    (ToolCategory::Command, true) => "Running",
-                    (ToolCategory::Command, false) => "Ran",
-                    (ToolCategory::Edit, true) => "Editing",
-                    (ToolCategory::Edit, false) => "Edited",
-                    (_, true) => "Running",
-                    (_, false) => "Actions",
-                };
-                let unit = match cat {
-                    ToolCategory::Explore => {
-                        if count == 1 {
-                            "file"
-                        } else {
-                            "files"
-                        }
-                    }
-                    ToolCategory::Command => {
-                        if count == 1 {
-                            "command"
-                        } else {
-                            "commands"
-                        }
-                    }
-                    ToolCategory::Edit => {
-                        if count == 1 {
-                            "file"
-                        } else {
-                            "files"
-                        }
-                    }
-                    _ => "",
-                };
-                let mut targets: Vec<String> = Vec::new();
-                for r in run {
-                    let rc = strip_prefix(&r.content);
-                    let raw_t = r
-                        .tool_target
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(rc);
-                    let short_t = std::path::Path::new(raw_t)
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .filter(|_| raw_t.contains('/') && !raw_t.contains(' '))
-                        .unwrap_or(raw_t);
-                    let clipped = truncate_chars(short_t, 28);
-                    if !clipped.is_empty() && !targets.contains(&clipped) {
-                        targets.push(clipped);
-                    }
-                    if targets.len() >= 3 {
-                        break;
-                    }
-                }
-                let count_noun = if unit.is_empty() {
-                    format!(" {count}")
-                } else {
-                    format!(" {count} {unit}")
-                };
-                let tail = if targets.is_empty() {
-                    String::new()
-                } else {
-                    let extra = count.saturating_sub(targets.len());
-                    if extra > 0 && cat == ToolCategory::Command {
-                        format!(" (+{extra} · {})", targets.join(", "))
-                    } else {
-                        format!(" ({})", targets.join(", "))
-                    }
-                };
-                let budget = content_width.saturating_sub(2);
-                let head_w = verb.width() + count_noun.width();
-                let tail_budget = budget.saturating_sub(head_w);
-                let clipped_tail = if tail_budget > 3 && !tail.is_empty() {
-                    truncate_chars(&tail, tail_budget)
-                } else {
-                    String::new()
-                };
 
-                let mut spans = if run_status == ToolStatus::Running && view.busy_label.is_some() {
-                    let mut out_s = vec![Span::styled(
-                        format!("{spinner_frame} "),
-                        Style::default().fg(t.c(&t.warn_color)),
-                    )];
-                    let full = format!("{verb}{count_noun}{clipped_tail}");
-                    out_s.extend(shimmer_spans(
-                        &truncate_chars(&full, budget),
-                        view.spinner_tick,
-                        t.c(&t.muted),
-                        peak_color,
-                        None,
-                        false,
-                    ));
-                    out_s
-                } else {
-                    let dot = tool_dot_span(run_status, t);
-                    let mut out_s = vec![
-                        dot,
-                        Span::styled(verb, Style::default().fg(t.c(&t.warn_color))),
-                        Span::styled(count_noun, Style::default().fg(t.c(&t.text))),
-                    ];
-                    if !clipped_tail.is_empty() {
-                        out_s.push(Span::styled(
-                            clipped_tail,
-                            Style::default().fg(t.c(&t.muted)),
-                        ));
-                    }
-                    out_s
-                };
-                if spans.is_empty() {
-                    spans.push(Span::raw(""));
-                }
-                agy_rows.push(AgyFeedRow {
-                    status: run_status,
+                agy_rows.push(grouped_row(
+                    view,
+                    content_width,
+                    run,
                     cat,
-                    count,
-                    rows: vec![(
-                        Line::from(spans),
-                        LineWrapMeta {
-                            join_prev: RowWrapJoin::Newline,
-                            cont_prefix_cols: 0,
-                            lead_skip_cols: 2,
-                        },
-                    )],
-                });
+                    run_status,
+                    &animation,
+                ));
             } else {
                 let is_active_item = is_active_tail_group
                     && (status == ToolStatus::Running
                         || (cat == ToolCategory::Thought && idx + 1 == group.len()));
-                let dot = if is_active_item {
-                    Span::styled(
-                        format!("{spinner_frame} "),
-                        Style::default().fg(t.c(&t.warn_color)),
-                    )
-                } else {
-                    tool_dot_span(status, t)
-                };
-                let text_style = match status {
-                    ToolStatus::Error => Style::default().fg(t.c(&t.err_color)),
-                    ToolStatus::Thought => Style::default().fg(t.c(&t.muted)),
-                    ToolStatus::Running => Style::default().fg(t.c(&t.warn_color)),
-                    ToolStatus::Success => Style::default().fg(t.c(&t.tool_color)),
-                };
-                let mut row_items: Vec<(Line<'static>, LineWrapMeta)> = Vec::new();
-                if view.show_tool_details {
-                    for (w_i, (part, join)) in
-                        markdown::wrap_plain_with_joins(clean, content_width.saturating_sub(2))
-                            .into_iter()
-                            .enumerate()
-                    {
-                        let prefix = if w_i == 0 {
-                            dot.clone()
-                        } else {
-                            Span::raw("  ")
-                        };
-                        let mut spans = vec![prefix];
-                        if is_active_item {
-                            spans.extend(shimmer_spans(
-                                &part,
-                                view.spinner_tick,
-                                t.c(&t.muted),
-                                peak_color,
-                                None,
-                                false,
-                            ));
-                        } else {
-                            spans.push(Span::styled(part, text_style));
-                        }
-                        row_items.push((
-                            Line::from(spans),
-                            LineWrapMeta {
-                                join_prev: if w_i == 0 { RowWrapJoin::Newline } else { join },
-                                cont_prefix_cols: if w_i == 0 { 0 } else { 2 },
-                                lead_skip_cols: 2,
-                            },
-                        ));
-                    }
-                    if let Some(ref diff) = item.tool_diff {
-                        let mut d_lines = Vec::new();
-                        let mut d_meta = Vec::new();
-                        push_inline_diff_preview(&mut d_lines, &mut d_meta, diff, content_width, t);
-                        for (dl, dm) in d_lines.into_iter().zip(d_meta) {
-                            row_items.push((dl, dm));
-                        }
-                    }
-                } else {
-                    let err_hint = if status == ToolStatus::Error {
-                        " (Ctrl+T — детали)"
-                    } else {
-                        ""
-                    };
-                    let budget = content_width.saturating_sub(2 + err_hint.width()).max(8);
-                    let trunc = truncate_chars(clean, budget);
-                    let mut spans = vec![dot];
-                    if is_active_item {
-                        spans.extend(shimmer_spans(
-                            &trunc,
-                            view.spinner_tick,
-                            t.c(&t.muted),
-                            peak_color,
-                            None,
-                            false,
-                        ));
-                    } else {
-                        spans.push(Span::styled(trunc, text_style));
-                    }
-                    if !err_hint.is_empty() {
-                        spans.push(Span::styled(err_hint, Style::default().fg(t.c(&t.muted))));
-                    }
-                    row_items.push((
-                        Line::from(spans),
-                        LineWrapMeta {
-                            join_prev: RowWrapJoin::Newline,
-                            cont_prefix_cols: 0,
-                            lead_skip_cols: 2,
-                        },
-                    ));
-                }
-                agy_rows.push(AgyFeedRow {
+
+                agy_rows.push(single_row(
+                    view,
+                    content_width,
+                    (item, clean),
+                    &animation,
                     status,
                     cat,
-                    count: 1,
-                    rows: row_items,
-                });
+                    is_active_item,
+                ));
                 idx += 1;
             }
         }
@@ -348,5 +164,257 @@ impl FeedLines {
         }
         self.lines.push(Line::from(""));
         self.line_meta.push(LineWrapMeta::default());
+    }
+}
+
+fn grouped_row(
+    view: &UiView<'_>,
+    content_width: usize,
+    run: &[ChatMessage],
+    cat: ToolCategory,
+    run_status: ToolStatus,
+    animation: &ToolAnimation,
+) -> AgyFeedRow {
+    let t = view.theme;
+    let ToolAnimation {
+        spinner_frame,
+        peak_color,
+    } = *animation;
+    let count = run.len();
+    let verb = match (cat, run_status == ToolStatus::Running) {
+        (ToolCategory::Explore, true) => "Exploring",
+        (ToolCategory::Explore, false) => "Explored",
+        (ToolCategory::Command, true) => "Running",
+        (ToolCategory::Command, false) => "Ran",
+        (ToolCategory::Edit, true) => "Editing",
+        (ToolCategory::Edit, false) => "Edited",
+        (_, true) => "Running",
+        (_, false) => "Actions",
+    };
+    let unit = match cat {
+        ToolCategory::Explore => {
+            if count == 1 {
+                "file"
+            } else {
+                "files"
+            }
+        }
+        ToolCategory::Command => {
+            if count == 1 {
+                "command"
+            } else {
+                "commands"
+            }
+        }
+        ToolCategory::Edit => {
+            if count == 1 {
+                "file"
+            } else {
+                "files"
+            }
+        }
+        _ => "",
+    };
+    let mut targets: Vec<String> = Vec::new();
+    for r in run {
+        let rc = strip_prefix(&r.content);
+        let raw_t = r
+            .tool_target
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(rc);
+        let short_t = std::path::Path::new(raw_t)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|_| raw_t.contains('/') && !raw_t.contains(' '))
+            .unwrap_or(raw_t);
+        let clipped = truncate_chars(short_t, 28);
+        if !clipped.is_empty() && !targets.contains(&clipped) {
+            targets.push(clipped);
+        }
+        if targets.len() >= 3 {
+            break;
+        }
+    }
+    let count_noun = if unit.is_empty() {
+        format!(" {count}")
+    } else {
+        format!(" {count} {unit}")
+    };
+    let tail = if targets.is_empty() {
+        String::new()
+    } else {
+        let extra = count.saturating_sub(targets.len());
+        if extra > 0 && cat == ToolCategory::Command {
+            format!(" (+{extra} · {})", targets.join(", "))
+        } else {
+            format!(" ({})", targets.join(", "))
+        }
+    };
+    let budget = content_width.saturating_sub(2);
+    let head_w = verb.width() + count_noun.width();
+    let tail_budget = budget.saturating_sub(head_w);
+    let clipped_tail = if tail_budget > 3 && !tail.is_empty() {
+        truncate_chars(&tail, tail_budget)
+    } else {
+        String::new()
+    };
+
+    let mut spans = if run_status == ToolStatus::Running && view.busy_label.is_some() {
+        let mut out_s = vec![Span::styled(
+            format!("{spinner_frame} "),
+            Style::default().fg(t.c(&t.warn_color)),
+        )];
+        let full = format!("{verb}{count_noun}{clipped_tail}");
+        out_s.extend(shimmer_spans(
+            &truncate_chars(&full, budget),
+            view.spinner_tick,
+            t.c(&t.muted),
+            peak_color,
+            None,
+            false,
+        ));
+        out_s
+    } else {
+        let dot = tool_dot_span(run_status, t);
+        let mut out_s = vec![
+            dot,
+            Span::styled(verb, Style::default().fg(t.c(&t.warn_color))),
+            Span::styled(count_noun, Style::default().fg(t.c(&t.text))),
+        ];
+        if !clipped_tail.is_empty() {
+            out_s.push(Span::styled(
+                clipped_tail,
+                Style::default().fg(t.c(&t.muted)),
+            ));
+        }
+        out_s
+    };
+    if spans.is_empty() {
+        spans.push(Span::raw(""));
+    }
+    AgyFeedRow {
+        status: run_status,
+        cat,
+        count,
+        rows: vec![(
+            Line::from(spans),
+            LineWrapMeta {
+                join_prev: RowWrapJoin::Newline,
+                cont_prefix_cols: 0,
+                lead_skip_cols: 2,
+            },
+        )],
+    }
+}
+fn single_row(
+    view: &UiView<'_>,
+    content_width: usize,
+    (item, clean): (&ChatMessage, &str),
+    animation: &ToolAnimation,
+    status: ToolStatus,
+    cat: ToolCategory,
+    is_active_item: bool,
+) -> AgyFeedRow {
+    let t = view.theme;
+    let ToolAnimation {
+        spinner_frame,
+        peak_color,
+    } = *animation;
+
+    let dot = if is_active_item {
+        Span::styled(
+            format!("{spinner_frame} "),
+            Style::default().fg(t.c(&t.warn_color)),
+        )
+    } else {
+        tool_dot_span(status, t)
+    };
+    let text_style = match status {
+        ToolStatus::Error => Style::default().fg(t.c(&t.err_color)),
+        ToolStatus::Thought => Style::default().fg(t.c(&t.muted)),
+        ToolStatus::Running => Style::default().fg(t.c(&t.warn_color)),
+        ToolStatus::Success => Style::default().fg(t.c(&t.tool_color)),
+    };
+    let mut row_items: Vec<(Line<'static>, LineWrapMeta)> = Vec::new();
+    if view.show_tool_details {
+        for (w_i, (part, join)) in
+            markdown::wrap_plain_with_joins(clean, content_width.saturating_sub(2))
+                .into_iter()
+                .enumerate()
+        {
+            let prefix = if w_i == 0 {
+                dot.clone()
+            } else {
+                Span::raw("  ")
+            };
+            let mut spans = vec![prefix];
+            if is_active_item {
+                spans.extend(shimmer_spans(
+                    &part,
+                    view.spinner_tick,
+                    t.c(&t.muted),
+                    peak_color,
+                    None,
+                    false,
+                ));
+            } else {
+                spans.push(Span::styled(part, text_style));
+            }
+            row_items.push((
+                Line::from(spans),
+                LineWrapMeta {
+                    join_prev: if w_i == 0 { RowWrapJoin::Newline } else { join },
+                    cont_prefix_cols: if w_i == 0 { 0 } else { 2 },
+                    lead_skip_cols: 2,
+                },
+            ));
+        }
+        if let Some(ref diff) = item.tool_diff {
+            let mut d_lines = Vec::new();
+            let mut d_meta = Vec::new();
+            push_inline_diff_preview(&mut d_lines, &mut d_meta, diff, content_width, t);
+            for (dl, dm) in d_lines.into_iter().zip(d_meta) {
+                row_items.push((dl, dm));
+            }
+        }
+    } else {
+        let err_hint = if status == ToolStatus::Error {
+            " (Ctrl+T — детали)"
+        } else {
+            ""
+        };
+        let budget = content_width.saturating_sub(2 + err_hint.width()).max(8);
+        let trunc = truncate_chars(clean, budget);
+        let mut spans = vec![dot];
+        if is_active_item {
+            spans.extend(shimmer_spans(
+                &trunc,
+                view.spinner_tick,
+                t.c(&t.muted),
+                peak_color,
+                None,
+                false,
+            ));
+        } else {
+            spans.push(Span::styled(trunc, text_style));
+        }
+        if !err_hint.is_empty() {
+            spans.push(Span::styled(err_hint, Style::default().fg(t.c(&t.muted))));
+        }
+        row_items.push((
+            Line::from(spans),
+            LineWrapMeta {
+                join_prev: RowWrapJoin::Newline,
+                cont_prefix_cols: 0,
+                lead_skip_cols: 2,
+            },
+        ));
+    }
+    AgyFeedRow {
+        status,
+        cat,
+        count: 1,
+        rows: row_items,
     }
 }

@@ -1,4 +1,15 @@
-use super::*;
+use super::SERVER;
+use crate::backend::codex::parsing::{
+    format_user_input_rpc_response, parse_codex_user_input_questions,
+};
+use crate::backend::shared::rpc::write_rpc;
+use crate::types::{
+    truncate_chars, AgentKind, BackendEvent, PermissionOption, PermissionRequest, QuestionRequest,
+};
+use serde_json::{json, Value};
+use tokio::process::ChildStdin;
+use tokio::sync::{mpsc, oneshot, watch};
+
 pub(super) async fn server_response(
     v: &Value,
     req_id: Value,
@@ -25,94 +36,30 @@ pub(super) async fn server_response(
                     truncate_chars(reason, 45)
                 )
             };
-            let options = vec![
-                PermissionOption {
-                    id: "accept".into(),
-                    label: "Разрешить".into(),
-                    is_allow: true,
-                },
-                PermissionOption {
-                    id: "acceptForSession".into(),
-                    label: "Разрешить на сессию".into(),
-                    is_allow: true,
-                },
-                PermissionOption {
-                    id: "decline".into(),
-                    label: "Отклонить".into(),
-                    is_allow: false,
-                },
-                PermissionOption {
-                    id: "cancel".into(),
-                    label: "Отменить ход".into(),
-                    is_allow: false,
-                },
-            ];
-            let decision = await_permission_from_ui(
-                tx,
-                cancel_rx,
-                stdin,
-                &req_id,
-                child,
-                "Выполнить команду Codex",
+            let approval = Approval {
+                title: "Выполнить команду Codex",
                 detail,
-                options,
-            )
-            .await;
-            let Some(chosen) = decision else {
-                return None;
+                allow: "Разрешить",
+                session: "Разрешить на сессию",
             };
-            json!({
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": { "decision": chosen }
-            })
+            let chosen =
+                await_permission_from_ui(tx, cancel_rx, stdin, &req_id, child, approval).await?;
+            json!({"jsonrpc":"2.0","id":req_id,"result":{"decision":chosen}})
         }
         "item/fileChange/requestApproval" | "applyPatchApproval" => {
             let reason = params
                 .get("reason")
                 .and_then(Value::as_str)
                 .unwrap_or("Изменение файлов в проекте");
-            let options = vec![
-                PermissionOption {
-                    id: "accept".into(),
-                    label: "Принять правки".into(),
-                    is_allow: true,
-                },
-                PermissionOption {
-                    id: "acceptForSession".into(),
-                    label: "Принять на сессию".into(),
-                    is_allow: true,
-                },
-                PermissionOption {
-                    id: "decline".into(),
-                    label: "Отклонить".into(),
-                    is_allow: false,
-                },
-                PermissionOption {
-                    id: "cancel".into(),
-                    label: "Отменить ход".into(),
-                    is_allow: false,
-                },
-            ];
-            let decision = await_permission_from_ui(
-                tx,
-                cancel_rx,
-                stdin,
-                &req_id,
-                child,
-                "Изменить файлы (Codex)",
-                truncate_chars(reason, 90),
-                options,
-            )
-            .await;
-            let Some(chosen) = decision else {
-                return None;
+            let approval = Approval {
+                title: "Изменить файлы (Codex)",
+                detail: truncate_chars(reason, 90),
+                allow: "Принять правки",
+                session: "Принять на сессию",
             };
-            json!({
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": { "decision": chosen }
-            })
+            let chosen =
+                await_permission_from_ui(tx, cancel_rx, stdin, &req_id, child, approval).await?;
+            json!({"jsonrpc":"2.0","id":req_id,"result":{"decision":chosen}})
         }
         "item/tool/requestUserInput" => {
             let questions = parse_codex_user_input_questions(params);
@@ -129,7 +76,8 @@ pub(super) async fn server_response(
                     r = &mut resp_rx => r.ok().flatten(),
                     changed = cancel_rx.changed() => {
                         if changed.is_ok() && *cancel_rx.borrow() {
-                            let _ = write_rpc(SERVER,
+                            let _ = write_rpc(
+                                SERVER,
                                 stdin,
                                 &json!({ "jsonrpc": "2.0", "id": req_id, "result": { "answers": {} } }),
                             )
@@ -157,17 +105,51 @@ pub(super) async fn server_response(
 
     Some(rpc_resp)
 }
-#[allow(clippy::too_many_arguments)]
+
+struct Approval {
+    title: &'static str,
+    detail: String,
+    allow: &'static str,
+    session: &'static str,
+}
+
 async fn await_permission_from_ui(
     tx: &mpsc::UnboundedSender<BackendEvent>,
     cancel_rx: &mut watch::Receiver<bool>,
     stdin: &mut ChildStdin,
     req_id: &Value,
     child: &mut tokio::process::Child,
-    title: &str,
-    detail: String,
-    options: Vec<PermissionOption>,
+    approval: Approval,
 ) -> Option<String> {
+    let Approval {
+        title,
+        detail,
+        allow,
+        session,
+    } = approval;
+    let options = vec![
+        PermissionOption {
+            id: "accept".into(),
+            label: allow.into(),
+            is_allow: true,
+        },
+        PermissionOption {
+            id: "acceptForSession".into(),
+            label: session.into(),
+            is_allow: true,
+        },
+        PermissionOption {
+            id: "decline".into(),
+            label: "Отклонить".into(),
+            is_allow: false,
+        },
+        PermissionOption {
+            id: "cancel".into(),
+            label: "Отменить ход".into(),
+            is_allow: false,
+        },
+    ];
+
     let (resp_tx, mut resp_rx) = oneshot::channel();
     let _ = tx.send(BackendEvent::RequestPermission(PermissionRequest {
         agent: AgentKind::Gpt,
@@ -181,7 +163,8 @@ async fn await_permission_from_ui(
         r = &mut resp_rx => r.ok().flatten(),
         changed = cancel_rx.changed() => {
             if changed.is_ok() && *cancel_rx.borrow() {
-                let _ = write_rpc(SERVER,
+                let _ = write_rpc(
+                    SERVER,
                     stdin,
                     &json!({ "jsonrpc": "2.0", "id": req_id, "result": { "decision": "cancel" } }),
                 )

@@ -1,4 +1,33 @@
-use crate::app::*;
+use crate::backend::bash::BashEvent;
+use crate::complete::{discover_local_skills, CompletionItem, CompletionState};
+use crate::config::{find_project_config, AppConfig, StartupAction, TasksPanelBehavior};
+use crate::orchestrator::{OrchEvent, PlanDecision};
+use crate::quota::AgyQuotaSnapshot;
+use crate::store::{
+    fallback_agy_models, list_all_chats, load_agy_models, load_codex_models, load_input_history,
+};
+use crate::theme::Theme;
+use crate::types::{
+    AgentKind, BackendEvent, ChatListEntry, ChatMode, DuoThread, ModelOption, OrchDirection,
+    PermissionRequest, QuestionAnswer, QuestionRequest, QuotaInfo, SafetyMode, SteerMessage,
+    TaskStep,
+};
+use crate::ui::chat_list::ChatListState;
+use crate::ui::diff_modal::DiffModalState;
+use crate::ui::keys_modal::KeysModalState;
+use crate::ui::model_picker::ModelPickerState;
+use crate::ui::settings_modal::SettingsModalState;
+use crate::ui::theme_picker::ThemePickerState;
+use crate::ui::usage_modal::UsageModalState;
+use crate::ui::{
+    InputRowMap, MarkdownRenderCache, Osc8Run, ScreenCopyBlock, ScreenLink, SelectableRow,
+};
+use ratatui::layout::Rect;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::time::Instant;
+use tokio::sync::{mpsc, oneshot, watch};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SelectionTarget {
     Feed,
@@ -50,7 +79,8 @@ pub(crate) enum AppEvent {
     ContinueLatestLoaded(Vec<ChatListEntry>),
     AgyModelsLoaded(Vec<ModelOption>),
     AgyUsageLoaded(AgyQuotaSnapshot),
-    QuotasLoaded(QuotaInfo),
+    // Keep the infrequent full snapshot out of every queued streaming event.
+    QuotasLoaded(Box<QuotaInfo>),
     FilesCompleted {
         req_id: u64,
         items: Vec<CompletionItem>,
@@ -141,6 +171,13 @@ pub(super) struct ModalState {
     pub(super) keys_modal: KeysModalState,
 }
 
+pub(crate) struct StartupOptions {
+    pub mode: Option<ChatMode>,
+    pub resume: Option<String>,
+    pub continue_last: bool,
+    pub open_history: bool,
+}
+
 pub(crate) struct App {
     pub(super) config: AppConfig,
     pub(super) theme: Theme,
@@ -198,12 +235,15 @@ impl App {
         config: AppConfig,
         theme: Theme,
         workspace: String,
-        initial_mode: Option<ChatMode>,
-        resume_id: Option<String>,
-        continue_last: bool,
-        open_history: bool,
+        startup: StartupOptions,
         tx: mpsc::UnboundedSender<AppEvent>,
     ) -> Self {
+        let StartupOptions {
+            mode: initial_mode,
+            resume: resume_id,
+            continue_last,
+            open_history,
+        } = startup;
         let base_config = config;
         let (config, active_project_config) = match find_project_config(&workspace) {
             Some((path, proj)) => (base_config.with_project_overrides(&proj), Some(path)),
@@ -221,9 +261,11 @@ impl App {
             Default::default()
         };
 
-        let mut model_picker = ModelPickerState::default();
-        model_picker.codex_models = load_codex_models();
-        model_picker.agy_models = fallback_agy_models();
+        let mut model_picker = ModelPickerState {
+            codex_models: load_codex_models(),
+            agy_models: fallback_agy_models(),
+            ..Default::default()
+        };
         model_picker.sync_from_config(&config);
 
         let skills = discover_local_skills(&workspace);

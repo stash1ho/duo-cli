@@ -1,4 +1,6 @@
-use crate::app::*;
+use crate::app::state::App;
+use crate::store::save_input_history;
+
 impl App {
     pub(in crate::app) fn record_history(&mut self, bash: bool, entry: &str) {
         if bash {

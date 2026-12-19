@@ -1,4 +1,8 @@
-use crate::app::*;
+use crate::app::state::App;
+use crate::theme::{Theme, ThemePreset};
+use crate::ui::theme_picker::ThemePickerTab;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+
 impl App {
     pub(in crate::app) fn handle_theme_picker_key(&mut self, key: KeyEvent) {
         if key.kind == KeyEventKind::Release {
