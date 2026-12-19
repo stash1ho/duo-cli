@@ -81,6 +81,14 @@ impl App {
             KeyCode::Esc | KeyCode::Char('q' | 'й') if is_press => {
                 self.modals.diff_modal.open = false
             }
+            KeyCode::Char('c' | 'C' | 'с' | 'С') if is_press => {
+                if let Some(entry) = self.modals.diff_modal.current_entry() {
+                    let text = entry.diff.clone();
+                    self.copy_text_to_clipboard(text, "Diff скопирован");
+                } else {
+                    self.set_notice("Нет diff для копирования");
+                }
+            }
             KeyCode::Left | KeyCode::BackTab if is_press => self.modals.diff_modal.prev_entry(),
             KeyCode::Right | KeyCode::Tab if is_press => self.modals.diff_modal.next_entry(),
             KeyCode::Up | KeyCode::Char('k' | 'л') => {

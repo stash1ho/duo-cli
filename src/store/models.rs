@@ -103,7 +103,11 @@ fn fallback_codex_models() -> Vec<ModelOption> {
 
 /// Load selectable AGY models via `agy models` (with safe fallback).
 pub(crate) async fn load_agy_models(agy_bin: &str) -> Vec<ModelOption> {
-    if let Ok(out) = Command::new(agy_bin).arg("models").output().await {
+    let mut cmd = Command::new(agy_bin);
+    cmd.arg("models").kill_on_drop(true);
+    if let Ok(Ok(out)) =
+        tokio::time::timeout(std::time::Duration::from_secs(10), cmd.output()).await
+    {
         if out.status.success() {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let parsed = parse_agy_models_output(&stdout);

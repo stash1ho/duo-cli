@@ -2,7 +2,7 @@ use crate::backend::bash::BashEvent;
 use crate::complete::{discover_local_skills, CompletionItem, CompletionState};
 use crate::config::{find_project_config, AppConfig, StartupAction, TasksPanelBehavior};
 use crate::orchestrator::{OrchEvent, PlanDecision};
-use crate::quota::AgyQuotaSnapshot;
+use crate::quota::{AgyQuotaSnapshot, DiskQuotaSnapshot};
 use crate::store::{
     fallback_agy_models, list_all_chats, load_agy_models, load_codex_models, load_input_history,
 };
@@ -80,7 +80,8 @@ pub(crate) enum AppEvent {
     AgyModelsLoaded(Vec<ModelOption>),
     AgyUsageLoaded(AgyQuotaSnapshot),
     // Keep the infrequent full snapshot out of every queued streaming event.
-    QuotasLoaded(Box<QuotaInfo>),
+    QuotasLoaded(Box<DiskQuotaSnapshot>),
+    SaveError(String),
     FilesCompleted {
         req_id: u64,
         items: Vec<CompletionItem>,
@@ -90,6 +91,7 @@ pub(crate) enum AppEvent {
         text: Option<String>,
     },
     BashCdResult {
+        turn_id: u64,
         command: String,
         result: Option<Result<String, String>>,
     },
@@ -228,6 +230,8 @@ pub(crate) struct App {
     pub(super) should_quit: bool,
 
     pub(super) tx: mpsc::UnboundedSender<AppEvent>,
+    pub(super) save_tx: Option<mpsc::UnboundedSender<DuoThread>>,
+    pub(super) save_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl App {
@@ -269,6 +273,13 @@ impl App {
         model_picker.sync_from_config(&config);
 
         let skills = discover_local_skills(&workspace);
+        let (save_tx, save_task) = if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let (stx, srx) = mpsc::unbounded_channel::<DuoThread>();
+            let task = rt.spawn(crate::app::runtime::run_thread_saver(srx, tx.clone()));
+            (Some(stx), Some(task))
+        } else {
+            (None, None)
+        };
         let mut app = Self {
             config,
             theme,
@@ -338,6 +349,8 @@ impl App {
             last_dot_hover: false,
             should_quit: false,
             tx,
+            save_tx,
+            save_task,
         };
 
         if let Some(id) = resume_id {

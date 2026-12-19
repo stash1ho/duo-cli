@@ -307,3 +307,44 @@ broken
     ));
     assert_eq!(messages[1].content, "答案");
 }
+
+#[test]
+fn save_thread_to_dir_concurrent_writes_leave_valid_json_and_no_tmp_files() {
+    let dir = std::env::temp_dir().join(format!("duo-save-race-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let thread_id = format!("thread-{}", uuid::Uuid::new_v4());
+
+    let mut handles = Vec::new();
+    for i in 0..8 {
+        let dir_c = dir.clone();
+        let tid = thread_id.clone();
+        handles.push(std::thread::spawn(move || {
+            let mut t = DuoThread::new("/tmp".into());
+            t.id = tid;
+            t.title = format!("Save {i}");
+            t.messages
+                .push(ChatMessage::basic(MessageRole::User, format!("msg {i}")));
+            for _ in 0..5 {
+                crate::store::threads::save_thread_to_dir(&dir_c, &t).unwrap();
+            }
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    let final_path = dir.join(format!("{thread_id}.json"));
+    let raw = std::fs::read_to_string(&final_path).unwrap();
+    let parsed: DuoThread = serde_json::from_str(&raw).unwrap();
+    assert_eq!(parsed.id, thread_id);
+    assert_eq!(parsed.messages.len(), 1);
+
+    let leftovers: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

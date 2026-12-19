@@ -40,3 +40,24 @@ fn global_shortcut_precedes_modal_and_chat_list_captures_escape() {
     app.handle_key(KeyEvent::new(KeyCode::Char('й'), KeyModifiers::CONTROL));
     assert!(app.should_quit);
 }
+
+#[test]
+fn diff_modal_c_copies_current_diff_entry() {
+    use crate::ui::diff_modal::DiffEntry;
+    let mut app = make_test_app();
+
+    app.modals.diff_modal.open_with(Vec::new());
+    app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+    assert_eq!(app.notice.as_deref(), Some("Нет diff для копирования"));
+
+    app.modals.diff_modal.open_with(vec![DiffEntry {
+        title: "src/main.rs".into(),
+        diff: "+fn demo() {}".into(),
+    }]);
+    app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+    assert_eq!(app.notice.as_deref(), Some("Diff скопирован"));
+
+    app.notice = None;
+    app.handle_key(KeyEvent::new(KeyCode::Char('с'), KeyModifiers::NONE));
+    assert_eq!(app.notice.as_deref(), Some("Diff скопирован"));
+}

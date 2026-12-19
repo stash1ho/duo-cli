@@ -1,6 +1,6 @@
 use super::SERVER;
-use crate::backend::agy::protocol::{build_agy_prompt_blocks, read_response_for_id};
-use crate::backend::shared::rpc::write_rpc;
+use crate::backend::agy::protocol::build_agy_prompt_blocks;
+use crate::backend::shared::rpc::{read_response_for_id, write_rpc};
 use crate::backend::RunOptions;
 use crate::store::{
     is_agy_orchestrator_model, resolve_agy_orchestrator_acp_id, split_agy_model_effort,
@@ -33,15 +33,17 @@ pub(super) async fn start_prompt(
     )
     .await
     {
+        let _ = child.kill().await;
         let _ = tx.send(BackendEvent::Error(e));
         return None;
     }
-    match read_response_for_id(lines, stdin, 1, tx, cancel_rx).await {
+    match read_response_for_id(SERVER, lines, stdin, 1, cancel_rx).await {
         Ok(resp) if resp.get("error").is_some() => {
             let msg = resp
                 .pointer("/error/message")
                 .and_then(Value::as_str)
                 .unwrap_or("Ошибка initialize agy acp");
+            let _ = child.kill().await;
             let _ = tx.send(BackendEvent::Error(msg.to_string()));
             return None;
         }
@@ -63,7 +65,7 @@ pub(super) async fn start_prompt(
             for method in ["session/resume", "session/load"] {
                 let req_id = next_id;
                 next_id += 1;
-                if write_rpc(
+                if let Err(e) = write_rpc(
                     SERVER,
                     stdin,
                     &json!({
@@ -74,12 +76,13 @@ pub(super) async fn start_prompt(
                     }),
                 )
                 .await
-                .is_err()
                 {
-                    break;
+                    let _ = child.kill().await;
+                    let _ = tx.send(BackendEvent::Error(e));
+                    return None;
                 }
-                if let Ok(resp) = read_response_for_id(lines, stdin, req_id, tx, cancel_rx).await {
-                    if resp.get("error").is_none() {
+                match read_response_for_id(SERVER, lines, stdin, req_id, cancel_rx).await {
+                    Ok(resp) if resp.get("error").is_none() => {
                         let resolved = resp
                             .pointer("/result/sessionId")
                             .and_then(Value::as_str)
@@ -87,6 +90,12 @@ pub(super) async fn start_prompt(
                             .to_string();
                         active_sid = Some(resolved);
                         break;
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        let _ = child.kill().await;
+                        let _ = tx.send(BackendEvent::Error(e));
+                        return None;
                     }
                 }
             }
@@ -108,15 +117,17 @@ pub(super) async fn start_prompt(
         )
         .await
         {
+            let _ = child.kill().await;
             let _ = tx.send(BackendEvent::Error(e));
             return None;
         }
-        match read_response_for_id(lines, stdin, req_id, tx, cancel_rx).await {
+        match read_response_for_id(SERVER, lines, stdin, req_id, cancel_rx).await {
             Ok(resp) if resp.get("error").is_some() => {
                 let msg = resp
                     .pointer("/error/message")
                     .and_then(Value::as_str)
                     .unwrap_or("Ошибка создания сессии agy acp");
+                let _ = child.kill().await;
                 let _ = tx.send(BackendEvent::Error(msg.to_string()));
                 return None;
             }
@@ -135,6 +146,7 @@ pub(super) async fn start_prompt(
     }
 
     let Some(sid) = active_sid else {
+        let _ = child.kill().await;
         let _ = tx.send(BackendEvent::Error("agy acp не вернул sessionId".into()));
         return None;
     };
@@ -143,7 +155,7 @@ pub(super) async fn start_prompt(
     // 3. session/set_mode
     let mode_id = next_id;
     next_id += 1;
-    let _ = write_rpc(
+    if let Err(e) = write_rpc(
         SERVER,
         stdin,
         &json!({
@@ -153,8 +165,17 @@ pub(super) async fn start_prompt(
             "params": { "sessionId": sid, "modeId": opts.safety.agy_mode_flag() }
         }),
     )
-    .await;
-    let _ = read_response_for_id(lines, stdin, mode_id, tx, cancel_rx).await;
+    .await
+    {
+        let _ = child.kill().await;
+        let _ = tx.send(BackendEvent::Error(e));
+        return None;
+    }
+    if let Err(e) = read_response_for_id(SERVER, lines, stdin, mode_id, cancel_rx).await {
+        let _ = child.kill().await;
+        let _ = tx.send(BackendEvent::Error(e));
+        return None;
+    }
 
     // 4. session/set_config_option for model & thought_level
     if is_agy_orchestrator_model(&opts.model) {
@@ -174,7 +195,7 @@ pub(super) async fn start_prompt(
         };
         let m_id = next_id;
         next_id += 1;
-        let _ = write_rpc(
+        if let Err(e) = write_rpc(
             SERVER,
             stdin,
             &json!({
@@ -184,14 +205,23 @@ pub(super) async fn start_prompt(
                 "params": { "sessionId": sid, "configId": "model", "value": acp_model }
             }),
         )
-        .await;
-        let _ = read_response_for_id(lines, stdin, m_id, tx, cancel_rx).await;
+        .await
+        {
+            let _ = child.kill().await;
+            let _ = tx.send(BackendEvent::Error(e));
+            return None;
+        }
+        if let Err(e) = read_response_for_id(SERVER, lines, stdin, m_id, cancel_rx).await {
+            let _ = child.kill().await;
+            let _ = tx.send(BackendEvent::Error(e));
+            return None;
+        }
     } else {
         let (base_model, suffix_eff) = split_agy_model_effort(&opts.model);
         if !base_model.trim().is_empty() {
             let m_id = next_id;
             next_id += 1;
-            let _ = write_rpc(
+            if let Err(e) = write_rpc(
                 SERVER,
                 stdin,
                 &json!({
@@ -201,8 +231,17 @@ pub(super) async fn start_prompt(
                     "params": { "sessionId": sid, "configId": "model", "value": base_model }
                 }),
             )
-            .await;
-            let _ = read_response_for_id(lines, stdin, m_id, tx, cancel_rx).await;
+            .await
+            {
+                let _ = child.kill().await;
+                let _ = tx.send(BackendEvent::Error(e));
+                return None;
+            }
+            if let Err(e) = read_response_for_id(SERVER, lines, stdin, m_id, cancel_rx).await {
+                let _ = child.kill().await;
+                let _ = tx.send(BackendEvent::Error(e));
+                return None;
+            }
         }
         let effective_effort = suffix_eff
             .filter(|s| !s.is_empty())
@@ -210,7 +249,7 @@ pub(super) async fn start_prompt(
         if !effective_effort.trim().is_empty() {
             let e_id = next_id;
             next_id += 1;
-            let _ = write_rpc(
+            if let Err(e) = write_rpc(
                 SERVER,
                 stdin,
                 &json!({
@@ -220,8 +259,17 @@ pub(super) async fn start_prompt(
                     "params": { "sessionId": sid, "configId": "thought_level", "value": effective_effort }
                 }),
             )
-            .await;
-            let _ = read_response_for_id(lines, stdin, e_id, tx, cancel_rx).await;
+            .await
+            {
+                let _ = child.kill().await;
+                let _ = tx.send(BackendEvent::Error(e));
+                return None;
+            }
+            if let Err(e) = read_response_for_id(SERVER, lines, stdin, e_id, cancel_rx).await {
+                let _ = child.kill().await;
+                let _ = tx.send(BackendEvent::Error(e));
+                return None;
+            }
         }
     }
 
@@ -242,6 +290,7 @@ pub(super) async fn start_prompt(
     )
     .await
     {
+        let _ = child.kill().await;
         let _ = tx.send(BackendEvent::Error(e));
         return None;
     }

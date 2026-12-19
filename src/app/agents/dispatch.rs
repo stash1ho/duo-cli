@@ -165,17 +165,13 @@ impl App {
         user_prompt: String,
         images: Vec<String>,
     ) {
-        let (full_prompt, synced_idx) = build_prompt_with_handoff_opts(
+        let (full_prompt, _) = build_prompt_with_handoff_opts(
             &self.thread,
             agent,
             &user_prompt,
             self.config.handoff_enabled,
             self.config.handoff_max_messages,
         );
-        match agent {
-            AgentKind::Gemini => self.thread.last_synced_agy_idx = synced_idx,
-            AgentKind::Gpt => self.thread.last_synced_codex_idx = synced_idx,
-        }
 
         let (bin_path, model, effort, session_id) = match agent {
             AgentKind::Gemini => (
@@ -260,9 +256,6 @@ impl App {
             self.config.handoff_enabled,
             self.config.handoff_max_messages,
         );
-        let msg_len = self.thread.messages.len();
-        self.thread.last_synced_agy_idx = msg_len;
-        self.thread.last_synced_codex_idx = msg_len;
 
         self.agent.busy_label = Some(format!(
             "Оркестратор ({}) готовит план...",

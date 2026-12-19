@@ -157,15 +157,19 @@ async fn pump_lossy_lines<R: AsyncRead + Unpin>(reader: R, tx: mpsc::UnboundedSe
     }
 }
 
-fn kill_process_group(child: &tokio::process::Child) {
+async fn kill_process_group(child: &tokio::process::Child) {
     #[cfg(unix)]
     if let Some(pid) = child.id() {
-        let _ = std::process::Command::new("kill")
-            .args(["-9", &format!("-{pid}")])
+        let mut cmd = Command::new("kill");
+        cmd.args(["-9", &format!("-{pid}")])
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .kill_on_drop(true);
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(500), cmd.status()).await;
     }
+    #[cfg(not(unix))]
+    let _ = child;
 }
 
 /// Execute `command` via configured shell (default `bash -lc`) in its own process group, supporting non-UTF8 output and `Esc` cancel.
@@ -247,7 +251,7 @@ pub async fn run_bash_command(
         tokio::select! {
             changed = cancel_rx.changed() => {
                 if changed.is_ok() && *cancel_rx.borrow() {
-                    kill_process_group(&child);
+                    kill_process_group(&child).await;
                     let _ = child.kill().await;
                     stdout_task.abort();
                     stderr_task.abort();

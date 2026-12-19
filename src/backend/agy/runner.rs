@@ -77,12 +77,14 @@ pub(in crate::backend) async fn run_agy_turn(
     )
     .await
     else {
+        stderr_task.abort();
         return;
     };
     // 6. Stream session updates + interactive permission RPCs + Send Immediately steering
     let mut state = AgyAcpState::default();
     let mut prompt_finished = false;
     let mut steer_open = true;
+    let mut cancel_open = true;
 
     loop {
         if *cancel_rx.borrow() {
@@ -96,6 +98,7 @@ pub(in crate::backend) async fn run_agy_turn(
                 }),
             )
             .await;
+            stderr_task.abort();
             let _ = child.kill().await;
             let _ = tx.send(BackendEvent::Error(
                 "Остановлено пользователем (Esc)".to_string(),
@@ -104,8 +107,12 @@ pub(in crate::backend) async fn run_agy_turn(
         }
 
         let line = tokio::select! {
-            changed = cancel_rx.changed() => {
-                if changed.is_ok() && *cancel_rx.borrow() {
+            changed = cancel_rx.changed(), if cancel_open => {
+                if changed.is_err() {
+                    cancel_open = false;
+                    continue;
+                }
+                if *cancel_rx.borrow() {
                     let _ = write_rpc(
                         SERVER,
                         &mut stdin,
@@ -116,6 +123,7 @@ pub(in crate::backend) async fn run_agy_turn(
                         }),
                     )
                     .await;
+                    stderr_task.abort();
                     let _ = child.kill().await;
                     let _ = tx.send(BackendEvent::Error("Остановлено пользователем (Esc)".to_string()));
                     return;
@@ -150,7 +158,25 @@ pub(in crate::backend) async fn run_agy_turn(
                         let mut settled = false;
                         while tokio::time::Instant::now() < deadline {
                             let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
-                            match tokio::time::timeout(rem, lines.next_line()).await {
+                            let next_res = tokio::select! {
+                                changed = cancel_rx.changed(), if cancel_open => {
+                                    if changed.is_err() {
+                                        cancel_open = false;
+                                        continue;
+                                    }
+                                    if *cancel_rx.borrow() {
+                                        stderr_task.abort();
+                                        let _ = child.kill().await;
+                                        let _ = tx.send(BackendEvent::Error(
+                                            "Остановлено пользователем (Esc)".to_string(),
+                                        ));
+                                        return;
+                                    }
+                                    continue;
+                                }
+                                r = tokio::time::timeout(rem, lines.next_line()) => r,
+                            };
+                            match next_res {
                                 Ok(Ok(Some(l))) => {
                                     if let Ok(v) = serde_json::from_str::<Value>(l.trim()) {
                                         if v.get("id").and_then(Value::as_i64) == Some(prompt_id)
@@ -255,6 +281,7 @@ pub(in crate::backend) async fn run_agy_turn(
                     .unwrap_or("Ошибка выполнения agy acp");
                 let _ = tx.send(BackendEvent::Error(msg.to_string()));
                 drop(stdin);
+                stderr_task.abort();
                 let _ = child.kill().await;
                 return;
             }
@@ -292,6 +319,7 @@ pub(in crate::backend) async fn run_agy_turn(
                     permission_response(&v, req_id, &tx, &mut cancel_rx, &mut stdin, &mut child)
                         .await
                 else {
+                    stderr_task.abort();
                     return;
                 };
                 if let Err(e) = write_rpc(SERVER, &mut stdin, &rpc_resp).await {

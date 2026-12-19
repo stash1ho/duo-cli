@@ -22,8 +22,11 @@ impl App {
                         if let Some(entry) = self.modals.chat_list.current_selection() {
                             let key = chat_entry_key(&entry);
                             let mut meta = load_chat_meta();
+                            let mut save_err: Option<std::io::Error> = None;
                             meta.custom_titles.insert(key.clone(), new_title.clone());
-                            let _ = save_chat_meta(&meta);
+                            if let Err(e) = save_chat_meta(&meta) {
+                                save_err.get_or_insert(e);
+                            }
                             for item in &mut self.modals.chat_list.items {
                                 if chat_entry_key(item) == key {
                                     item.title = new_title.clone();
@@ -35,10 +38,16 @@ impl App {
                                     self.spawn_save_thread();
                                 } else if let Some(mut t) = load_duo_thread(did) {
                                     t.title = new_title.clone();
-                                    let _ = save_thread(&t);
+                                    if let Err(e) = save_thread(&t) {
+                                        save_err.get_or_insert(e);
+                                    }
                                 }
                             }
-                            self.set_notice(format!("Переименовано: {new_title}"));
+                            if let Some(e) = save_err {
+                                self.set_notice(format!("Ошибка сохранения: {e}"));
+                            } else {
+                                self.set_notice(format!("Переименовано: {new_title}"));
+                            }
                         }
                     }
                 }
@@ -65,8 +74,11 @@ impl App {
                     if let Some(entry) = self.modals.chat_list.current_selection() {
                         let key = chat_entry_key(&entry);
                         let old_title = entry.title.clone();
+                        let mut save_err: Option<std::io::Error> = None;
                         if let Some(ref did) = entry.duo_thread_id {
-                            let _ = delete_duo_thread(did);
+                            if let Err(e) = delete_duo_thread(did) {
+                                save_err.get_or_insert(e);
+                            }
                         }
                         let mut meta = load_chat_meta();
                         meta.pinned.remove(&key);
@@ -77,7 +89,9 @@ impl App {
                         {
                             meta.hidden.insert(key.clone());
                         }
-                        let _ = save_chat_meta(&meta);
+                        if let Err(e) = save_chat_meta(&meta) {
+                            save_err.get_or_insert(e);
+                        }
                         self.modals
                             .chat_list
                             .items
@@ -88,7 +102,11 @@ impl App {
                         if entry.duo_thread_id.as_deref() == Some(self.thread.id.as_str()) {
                             self.new_chat();
                         }
-                        self.set_notice(format!("Чат удалён: {old_title}"));
+                        if let Some(e) = save_err {
+                            self.set_notice(format!("Ошибка сохранения: {e}"));
+                        } else {
+                            self.set_notice(format!("Чат удалён: {old_title}"));
+                        }
                     }
                 }
                 _ => {}
@@ -120,7 +138,10 @@ impl App {
                             meta.pinned.insert(key.clone());
                             true
                         };
-                        let _ = save_chat_meta(&meta);
+                        let mut save_err: Option<std::io::Error> = None;
+                        if let Err(e) = save_chat_meta(&meta) {
+                            save_err.get_or_insert(e);
+                        }
                         for item in &mut self.modals.chat_list.items {
                             if chat_entry_key(item) == key {
                                 item.pinned = now_pinned;
@@ -150,14 +171,20 @@ impl App {
                                 self.spawn_save_thread();
                             } else if let Some(mut t) = load_duo_thread(did) {
                                 t.pinned = now_pinned;
-                                let _ = save_thread(&t);
+                                if let Err(e) = save_thread(&t) {
+                                    save_err.get_or_insert(e);
+                                }
                             }
                         }
-                        self.set_notice(if now_pinned {
-                            "Чат закреплён ★"
+                        if let Some(e) = save_err {
+                            self.set_notice(format!("Ошибка сохранения: {e}"));
                         } else {
-                            "Чат откреплён"
-                        });
+                            self.set_notice(if now_pinned {
+                                "Чат закреплён ★"
+                            } else {
+                                "Чат откреплён"
+                            });
+                        }
                     }
                     return;
                 }

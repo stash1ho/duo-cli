@@ -55,17 +55,25 @@ impl App {
                 codex_7d_used,
                 codex_7d_reset,
             } => {
+                let mut changed = false;
                 if codex_5h_used.is_some() {
                     self.quota.codex_5h_used = codex_5h_used;
+                    changed = true;
                 }
                 if codex_5h_reset.is_some() {
                     self.quota.codex_5h_reset = codex_5h_reset;
+                    changed = true;
                 }
                 if codex_7d_used.is_some() {
                     self.quota.codex_7d_used = codex_7d_used;
+                    changed = true;
                 }
                 if codex_7d_reset.is_some() {
                     self.quota.codex_7d_reset = codex_7d_reset;
+                    changed = true;
+                }
+                if changed {
+                    self.quota.updated_at = Some(Utc::now().to_rfc3339());
                 }
                 false
             }

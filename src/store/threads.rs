@@ -55,8 +55,7 @@ pub(crate) fn is_empty_thread(thread: &DuoThread) -> bool {
         && thread.codex_session_id.is_none()
 }
 
-pub(crate) fn save_thread(thread: &DuoThread) -> std::io::Result<()> {
-    let dir = threads_dir();
+pub(super) fn save_thread_to_dir(dir: &std::path::Path, thread: &DuoThread) -> std::io::Result<()> {
     let path = dir.join(format!("{}.json", thread.id));
     if is_empty_thread(thread) {
         if path.exists() {
@@ -64,11 +63,22 @@ pub(crate) fn save_thread(thread: &DuoThread) -> std::io::Result<()> {
         }
         return Ok(());
     }
-    fs::create_dir_all(&dir)?;
+    fs::create_dir_all(dir)?;
     let json = serde_json::to_string_pretty(thread).map_err(std::io::Error::other)?;
-    let tmp = dir.join(format!("{}.json.tmp", thread.id));
-    fs::write(&tmp, json)?;
-    fs::rename(&tmp, &path)
+    let tmp = dir.join(format!("{}.{}.json.tmp", thread.id, uuid::Uuid::new_v4()));
+    if let Err(e) = fs::write(&tmp, json) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&tmp, &path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
+pub(crate) fn save_thread(thread: &DuoThread) -> std::io::Result<()> {
+    save_thread_to_dir(&threads_dir(), thread)
 }
 
 pub(crate) fn load_duo_thread(id: &str) -> Option<DuoThread> {
@@ -137,10 +147,10 @@ pub(crate) async fn list_all_chats(agy_bin: &str) -> Vec<ChatListEntry> {
 
     let agy_workspaces = load_agy_workspaces();
     // Native AGY conversations via `agy conversations list`
-    if let Ok(out) = Command::new(agy_bin)
-        .args(["conversations", "list"])
-        .output()
-        .await
+    let mut agy_cmd = Command::new(agy_bin);
+    agy_cmd.args(["conversations", "list"]).kill_on_drop(true);
+    if let Ok(Ok(out)) =
+        tokio::time::timeout(std::time::Duration::from_secs(10), agy_cmd.output()).await
     {
         if out.status.success() {
             let stdout = String::from_utf8_lossy(&out.stdout);

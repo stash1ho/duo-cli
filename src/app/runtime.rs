@@ -1,6 +1,7 @@
 use crate::app::state::{App, AppEvent};
-use crate::quota::{fetch_agy_usage, load_all_quotas};
+use crate::quota::{fetch_agy_usage, load_disk_quotas};
 use crate::store::{is_empty_thread, save_input_history, save_thread};
+use crate::types::DuoThread;
 use crossterm::event::EventStream;
 use futures::StreamExt;
 use ratatui::backend::CrosstermBackend;
@@ -27,7 +28,17 @@ impl App {
 
             if self.should_quit {
                 self.cancel_active();
-                let _ = save_thread(&self.thread);
+                if let Some(stx) = self.save_tx.take() {
+                    if !is_empty_thread(&self.thread) {
+                        let _ = stx.send(self.thread.clone());
+                    }
+                    drop(stx);
+                    if let Some(task) = self.save_task.take() {
+                        let _ = task.await;
+                    }
+                } else {
+                    let _ = save_thread(&self.thread);
+                }
                 if self.config.persist_input_history {
                     save_input_history(
                         &self.input.global_prompt_history,
@@ -81,11 +92,10 @@ impl App {
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let prev = self.quota.clone();
         let tx = self.tx.clone();
         handle.spawn(async move {
-            if let Ok(q) = tokio::task::spawn_blocking(move || load_all_quotas(&prev)).await {
-                let _ = tx.send(AppEvent::QuotasLoaded(Box::new(q)));
+            if let Ok(snap) = tokio::task::spawn_blocking(load_disk_quotas).await {
+                let _ = tx.send(AppEvent::QuotasLoaded(Box::new(snap)));
             }
         });
     }
@@ -94,10 +104,26 @@ impl App {
         if is_empty_thread(&self.thread) {
             return;
         }
+        if let Some(ref stx) = self.save_tx {
+            let _ = stx.send(self.thread.clone());
+            return;
+        }
         let thread = self.thread.clone();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let tx = self.tx.clone();
             handle.spawn(async move {
-                let _ = tokio::task::spawn_blocking(move || save_thread(&thread)).await;
+                match tokio::task::spawn_blocking(move || save_thread(&thread)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => {
+                        let _ =
+                            tx.send(AppEvent::SaveError(format!("Ошибка сохранения чата: {e}")));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(AppEvent::SaveError(format!(
+                            "Сбой задачи сохранения чата: {e}"
+                        )));
+                    }
+                }
             });
         } else {
             let _ = save_thread(&thread);
@@ -112,5 +138,36 @@ impl App {
                 let _ = tx.send(AppEvent::AgyUsageLoaded(snap));
             }
         });
+    }
+}
+
+pub(super) async fn run_thread_saver(
+    mut rx: mpsc::UnboundedReceiver<DuoThread>,
+    app_tx: mpsc::UnboundedSender<AppEvent>,
+) {
+    while let Some(first) = rx.recv().await {
+        let mut pending = vec![first];
+        while let Ok(next) = rx.try_recv() {
+            if let Some(slot) = pending.iter_mut().find(|t| t.id == next.id) {
+                *slot = next;
+            } else {
+                pending.push(next);
+            }
+        }
+        for thread in pending {
+            let res = tokio::task::spawn_blocking(move || save_thread(&thread)).await;
+            match res {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    let _ =
+                        app_tx.send(AppEvent::SaveError(format!("Ошибка сохранения чата: {e}")));
+                }
+                Err(e) => {
+                    let _ = app_tx.send(AppEvent::SaveError(format!(
+                        "Сбой задачи сохранения чата: {e}"
+                    )));
+                }
+            }
+        }
     }
 }

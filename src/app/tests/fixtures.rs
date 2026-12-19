@@ -87,5 +87,7 @@ pub(super) fn make_test_app() -> App {
         last_dot_hover: false,
         should_quit: false,
         tx,
+        save_tx: None,
+        save_task: None,
     }
 }

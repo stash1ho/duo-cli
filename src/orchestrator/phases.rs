@@ -132,6 +132,9 @@ pub(super) async fn confirm_plan(
     cancel_rx: &watch::Receiver<bool>,
     delegated_task: &str,
 ) -> Result<PlanDecision, oneshot::error::RecvError> {
+    if *cancel_rx.borrow() {
+        return Ok(PlanDecision::Cancel);
+    }
     let (resp_tx, resp_rx) = oneshot::channel();
     let _ = tx.send(OrchEvent::AwaitPlanConfirm {
         delegated_task: delegated_task.to_owned(),

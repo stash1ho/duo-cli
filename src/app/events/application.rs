@@ -1,7 +1,7 @@
 use crate::app::state::{App, AppEvent};
 use crate::config::TasksPanelBehavior;
 use crate::platform::maybe_notify_user;
-use crate::quota::apply_agy_quota;
+use crate::quota::{apply_agy_quota, apply_disk_quota};
 use crate::store::normalize_workspace_path;
 use crate::types::{AgentKind, BackendEvent, MessageRole};
 
@@ -50,11 +50,15 @@ impl App {
                 }
             }
             AppEvent::QuotasLoaded(snapshot) => {
-                let q = *snapshot;
-                if self.quota != q {
-                    self.quota = q;
+                let before = self.quota.clone();
+                apply_disk_quota(&mut self.quota, *snapshot, chrono::Utc::now().timestamp());
+                if self.quota != before {
                     self.needs_redraw = true;
                 }
+            }
+            AppEvent::SaveError(msg) => {
+                self.set_notice(msg);
+                self.needs_redraw = true;
             }
             AppEvent::FilesCompleted { req_id, items } => {
                 if req_id != self.input.completion_req_id {
@@ -71,7 +75,14 @@ impl App {
                 self.apply_clipboard_paste(image, text);
                 self.needs_redraw = true;
             }
-            AppEvent::BashCdResult { command, result } => {
+            AppEvent::BashCdResult {
+                turn_id,
+                command,
+                result,
+            } => {
+                if turn_id != self.agent.active_turn_id {
+                    return;
+                }
                 self.agent.busy_label = None;
                 self.clear_turn_timing();
                 match result {
@@ -129,15 +140,17 @@ impl App {
             self.agent.steer_tx = None;
             self.agent.active_agent = None;
             self.clear_turn_timing();
-            let synced = self.thread.messages.len();
-            match agent {
-                AgentKind::Gemini => {
-                    self.thread.last_synced_agy_idx = synced;
-                    if succeeded && self.quota.agy_status == "LIMIT" {
-                        self.quota.agy_status.clear();
+            if succeeded {
+                let synced = self.thread.messages.len();
+                match agent {
+                    AgentKind::Gemini => {
+                        self.thread.last_synced_agy_idx = synced;
+                        if self.quota.agy_status == "LIMIT" {
+                            self.quota.agy_status.clear();
+                        }
                     }
+                    AgentKind::Gpt => self.thread.last_synced_codex_idx = synced,
                 }
-                AgentKind::Gpt => self.thread.last_synced_codex_idx = synced,
             }
             if self.config.tasks_behavior == TasksPanelBehavior::AutoHideAfterTurn {
                 self.tasks.clear();

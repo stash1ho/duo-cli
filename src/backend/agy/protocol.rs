@@ -1,12 +1,7 @@
-use super::SERVER;
-use crate::backend::shared::rpc::write_rpc;
 use crate::backend::RunOptions;
-use crate::types::{BackendEvent, SafetyMode};
+use crate::types::SafetyMode;
 use serde_json::{json, Value};
 use std::path::Path;
-use tokio::io::BufReader;
-use tokio::process::ChildStdin;
-use tokio::sync::{mpsc, watch};
 
 /// Build CLI args for `agy acp --stdio`.
 pub(super) fn build_agy_acp_args(opts: &RunOptions) -> Vec<String> {
@@ -74,71 +69,6 @@ fn image_mime_type(path: &str) -> &'static str {
         Some("webp") => "image/webp",
         Some("gif") => "image/gif",
         _ => "image/png",
-    }
-}
-
-pub(super) async fn read_response_for_id(
-    lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
-    stdin: &mut ChildStdin,
-    expected_id: i64,
-    tx: &mpsc::UnboundedSender<BackendEvent>,
-    cancel_rx: &mut watch::Receiver<bool>,
-) -> Result<Value, String> {
-    loop {
-        if *cancel_rx.borrow() {
-            return Err("Остановлено пользователем (Esc)".to_string());
-        }
-        let line = tokio::select! {
-            changed = cancel_rx.changed() => {
-                if changed.is_ok() && *cancel_rx.borrow() {
-                    return Err("Остановлено пользователем (Esc)".to_string());
-                }
-                continue;
-            }
-            res = lines.next_line() => {
-                match res {
-                    Ok(Some(l)) => l,
-                    Ok(None) => return Err("agy acp неожиданно закрыл поток".to_string()),
-                    Err(e) => return Err(format!("Ошибка чтения agy acp: {e}")),
-                }
-            }
-        };
-
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
-        };
-
-        if v.get("id").and_then(Value::as_i64) == Some(expected_id) && v.get("method").is_none() {
-            return Ok(v);
-        }
-
-        // Answer unexpected server RPC calls cleanly during setup.
-        if let (Some(req_id), Some(method)) = (
-            v.get("id").cloned(),
-            v.get("method").and_then(Value::as_str),
-        ) {
-            let _ = write_rpc(
-                SERVER,
-                stdin,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "error": { "code": -32601, "message": format!("Unsupported method during setup: {method}") }
-                }),
-            )
-            .await;
-            continue;
-        }
-
-        if let Some(m) = v.get("method").and_then(Value::as_str) {
-            if m == "session/update" {
-                let _ = tx; // Ignore pre-prompt replay/status noise during session/load.
-            }
-        }
     }
 }
 

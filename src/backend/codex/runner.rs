@@ -70,6 +70,7 @@ pub(in crate::backend) async fn run_codex_turn(
     )
     .await
     else {
+        stderr_task.abort();
         return;
     };
     // 4. Main event loop
@@ -169,6 +170,7 @@ pub(in crate::backend) async fn run_codex_turn(
             )
             .await
             else {
+                stderr_task.abort();
                 return;
             };
             if let Err(e) = write_rpc(SERVER, &mut stdin, &rpc_resp).await {

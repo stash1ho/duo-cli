@@ -19,6 +19,8 @@ impl App {
             && (trimmed == "cd" || trimmed.starts_with("cd ") || trimmed.starts_with("cd\t"));
         if is_simple_cd {
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                self.agent.active_turn_id = self.agent.active_turn_id.wrapping_add(1);
+                let turn_id = self.agent.active_turn_id;
                 self.agent.busy_label = Some("$ cd...".into());
                 self.reset_turn_timing();
                 let cmd_clone = command.clone();
@@ -33,6 +35,7 @@ impl App {
                     .ok()
                     .flatten();
                     let _ = tx.send(AppEvent::BashCdResult {
+                        turn_id,
                         command,
                         result: res,
                     });

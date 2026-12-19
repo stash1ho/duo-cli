@@ -97,7 +97,7 @@ impl App {
         }
         match key.code {
             KeyCode::Esc if is_press => self.close_search(),
-            KeyCode::Enter if is_press => {
+            KeyCode::Enter | KeyCode::Tab if is_press => {
                 self.search.typing = false;
                 if self.search.matches.is_empty() {
                     self.search.pending_jump = !self.search.query.is_empty();

@@ -52,7 +52,9 @@ impl App {
             KeyCode::Enter => {
                 match self.modals.settings_modal.selected_action() {
                     Some(SettingsAction::OpenModelPicker) => {
-                        let _ = self.base_config.save();
+                        if let Err(e) = self.base_config.save() {
+                            self.set_notice(format!("Ошибка сохранения настроек: {e}"));
+                        }
                         self.reload_project_config(false);
                         self.modals.settings_modal.open = false;
                         self.modals.settings_modal.original = None;
@@ -60,7 +62,9 @@ impl App {
                         return;
                     }
                     Some(SettingsAction::OpenThemePicker) => {
-                        let _ = self.base_config.save();
+                        if let Err(e) = self.base_config.save() {
+                            self.set_notice(format!("Ошибка сохранения настроек: {e}"));
+                        }
                         self.reload_project_config(false);
                         self.modals.settings_modal.open = false;
                         self.modals.settings_modal.original = None;

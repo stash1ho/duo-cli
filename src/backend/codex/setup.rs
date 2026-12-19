@@ -1,6 +1,6 @@
 use super::SERVER;
-use crate::backend::codex::protocol::{codex_safety_params, input_items, read_response_for_id};
-use crate::backend::shared::rpc::write_rpc;
+use crate::backend::codex::protocol::{codex_safety_params, input_items};
+use crate::backend::shared::rpc::{read_response_for_id, write_rpc};
 use crate::backend::RunOptions;
 use crate::types::{AgentKind, BackendEvent};
 use serde_json::{json, Value};
@@ -35,12 +35,13 @@ pub(super) async fn start_prompt(
         let _ = tx.send(BackendEvent::Error(e));
         return None;
     }
-    match read_response_for_id(lines, stdin, 1, cancel_rx).await {
+    match read_response_for_id(SERVER, lines, stdin, 1, cancel_rx).await {
         Ok(resp) if resp.get("error").is_some() => {
             let msg = resp
                 .pointer("/error/message")
                 .and_then(Value::as_str)
                 .unwrap_or("Ошибка initialize codex app-server");
+            let _ = child.kill().await;
             let _ = tx.send(BackendEvent::Error(msg.to_string()));
             return None;
         }
@@ -78,24 +79,30 @@ pub(super) async fn start_prompt(
             if let Some(ref m) = model_opt {
                 params["model"] = json!(m);
             }
-            if write_rpc(
+            if let Err(e) = write_rpc(
                 SERVER,
                 stdin,
                 &json!({ "jsonrpc": "2.0", "id": req_id, "method": "thread/resume", "params": params }),
             )
             .await
-            .is_ok()
             {
-                if let Ok(resp) =
-                    read_response_for_id(lines, stdin, req_id, cancel_rx).await
-                {
-                    if resp.get("error").is_none() {
-                        thread_id = resp
-                            .pointer("/result/thread/id")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                            .or_else(|| Some(trimmed_sid.to_string()));
-                    }
+                let _ = child.kill().await;
+                let _ = tx.send(BackendEvent::Error(e));
+                return None;
+            }
+            match read_response_for_id(SERVER, lines, stdin, req_id, cancel_rx).await {
+                Ok(resp) if resp.get("error").is_none() => {
+                    thread_id = resp
+                        .pointer("/result/thread/id")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .or_else(|| Some(trimmed_sid.to_string()));
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    let _ = child.kill().await;
+                    let _ = tx.send(BackendEvent::Error(e));
+                    return None;
                 }
             }
         }
@@ -122,12 +129,13 @@ pub(super) async fn start_prompt(
             let _ = tx.send(BackendEvent::Error(e));
             return None;
         }
-        match read_response_for_id(lines, stdin, req_id, cancel_rx).await {
+        match read_response_for_id(SERVER, lines, stdin, req_id, cancel_rx).await {
             Ok(resp) if resp.get("error").is_some() => {
                 let msg = resp
                     .pointer("/error/message")
                     .and_then(Value::as_str)
                     .unwrap_or("Ошибка запуска thread/start");
+                let _ = child.kill().await;
                 let _ = tx.send(BackendEvent::Error(msg.to_string()));
                 return None;
             }

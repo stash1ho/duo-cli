@@ -162,18 +162,29 @@ impl App {
                 }
                 "codex" => {
                     self.theme = Theme::from_preset(ThemePreset::Codex);
-                    let _ = self.theme.save();
-                    self.set_notice("Применена тема Codex (сохранена)");
+                    match self.theme.save() {
+                        Ok(()) => self.set_notice("Применена тема Codex (сохранена)"),
+                        Err(e) => {
+                            self.set_notice(format!("Тема Codex применена, но не сохранена: {e}"))
+                        }
+                    }
                 }
                 "agy" => {
                     self.theme = Theme::from_preset(ThemePreset::Agy);
-                    let _ = self.theme.save();
-                    self.set_notice("Применена тема AGY (сохранена)");
+                    match self.theme.save() {
+                        Ok(()) => self.set_notice("Применена тема AGY (сохранена)"),
+                        Err(e) => {
+                            self.set_notice(format!("Тема AGY применена, но не сохранена: {e}"))
+                        }
+                    }
                 }
                 "midnight" => {
                     self.theme = Theme::from_preset(ThemePreset::Midnight);
-                    let _ = self.theme.save();
-                    self.set_notice("Применена тема Midnight (сохранена)");
+                    match self.theme.save() {
+                        Ok(()) => self.set_notice("Применена тема Midnight (сохранена)"),
+                        Err(e) => self
+                            .set_notice(format!("Тема Midnight применена, но не сохранена: {e}")),
+                    }
                 }
                 _ => {
                     self.set_notice("Использование: /theme [codex|agy|midnight|reload]");
@@ -181,7 +192,9 @@ impl App {
             },
             "/plan-confirm" => {
                 self.base_config.confirm_orch_plan = !self.base_config.confirm_orch_plan;
-                let _ = self.base_config.save();
+                if let Err(e) = self.base_config.save() {
+                    self.set_notice(format!("Ошибка сохранения настройки: {e}"));
+                }
                 self.config.confirm_orch_plan = self.base_config.confirm_orch_plan;
                 self.push_system_message(format!(
                     "Подтверждение плана оркестратора: {}",

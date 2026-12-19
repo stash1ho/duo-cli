@@ -228,3 +228,49 @@ fn new_chat_cancels_turn_and_discards_late_events_and_queue() {
     assert!(app.thread.codex_session_id.is_none());
     assert!(app.thread.messages.is_empty());
 }
+
+#[test]
+fn stale_bash_cd_result_is_ignored_after_cancel_or_new_chat() {
+    let mut app = make_test_app();
+    let orig_ws = app.thread.workspace.clone();
+    app.agent.active_turn_id = 42;
+    app.agent.busy_label = Some("active turn".into());
+
+    app.handle_app_event(AppEvent::BashCdResult {
+        turn_id: 41,
+        command: "cd /".into(),
+        result: Some(Ok("/".into())),
+    });
+
+    assert_eq!(app.agent.busy_label.as_deref(), Some("active turn"));
+    assert_eq!(app.thread.workspace, orig_ws);
+    assert!(app.thread.messages.is_empty());
+}
+
+#[test]
+fn search_tab_exits_typing_mode_and_jumps() {
+    let mut app = make_test_app();
+    app.feed_rect = Rect::new(0, 0, 80, 20);
+    app.scroll.max = 100;
+    app.open_search(None);
+    assert!(app.search.active);
+    assert!(app.search.typing);
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+    app.search.matches = vec![60];
+    app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+
+    assert!(app.search.active);
+    assert!(!app.search.typing);
+    assert_eq!(app.search.query, "hi");
+    assert_eq!(app.scroll.anchor_top, Some(50));
+
+    // When matches are not populated yet, Tab arms pending_jump for next draw.
+    app.search.typing = true;
+    app.search.matches.clear();
+    app.search.pending_jump = false;
+    app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    assert!(!app.search.typing);
+    assert!(app.search.pending_jump);
+}

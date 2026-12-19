@@ -98,7 +98,9 @@ impl App {
                     self.config.codex_effort = e;
                 }
                 #[cfg(not(test))]
-                let _ = self.base_config.save();
+                if let Err(e) = self.base_config.save() {
+                    notice = format!("Модели применены, но ошибка сохранения: {e}");
+                }
                 self.modals.model_picker.open = false;
                 self.set_notice(notice);
             }

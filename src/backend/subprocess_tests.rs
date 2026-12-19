@@ -143,3 +143,121 @@ echo '{"method":"turn/completed","params":{"threadId":"new","turn":{"id":"active
         json!({"id":42,"jsonrpc":"2.0","result":{"decision":"decline"}})
     );
 }
+
+#[tokio::test]
+async fn agy_cancel_during_setup_and_dropped_cancel_sender_do_not_hang() {
+    // (a) Dropping cancel_tx mid-turn must not spin or hang.
+    let dir = std::env::temp_dir().join(format!("duo-peer-drop-{}", uuid::Uuid::new_v4()));
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let fixture = Fixture(dir);
+    let peer = fixture.0.join("peer");
+    fs::write(
+        &peer,
+        format!(
+            "{INIT}
+read_rpc
+echo '{{\"id\":2,\"result\":{{\"sessionId\":\"s1\"}}}}'
+read_rpc
+echo '{{\"id\":3,\"result\":{{}}}}'
+read_rpc
+sleep 0.05
+echo '{{\"method\":\"session/update\",\"params\":{{\"update\":{{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{{\"text\":\"ok\"}}}}}}}}'
+echo '{{\"id\":4,\"result\":{{}}}}'
+"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&peer, fs::Permissions::from_mode(0o700)).unwrap();
+    let opts = RunOptions {
+        bin_path: peer.display().to_string(),
+        workspace: fixture.0.display().to_string(),
+        model: String::new(),
+        effort: String::new(),
+        safety: SafetyMode::Safe,
+        session_id: None,
+        prompt: "hi".into(),
+        images: Vec::new(),
+        agy_orch_planner: None,
+        agy_orch_executor: None,
+    };
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    drop(cancel_tx);
+    let (_steer, steer_rx) = mpsc::unbounded_channel();
+    let mut got_done = false;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let run = run_agent_turn(AgentKind::Gemini, opts, tx, cancel_rx, steer_rx);
+        let listen = async {
+            while let Some(ev) = rx.recv().await {
+                if matches!(ev, BackendEvent::Done { final_text } if final_text == "ok") {
+                    got_done = true;
+                }
+            }
+        };
+        tokio::join!(run, listen);
+    })
+    .await
+    .unwrap();
+    assert!(got_done);
+
+    // (b) Cancelling during session/set_mode aborts setup without sending session/prompt.
+    let dir2 = std::env::temp_dir().join(format!("duo-peer-cancel-{}", uuid::Uuid::new_v4()));
+    fs::DirBuilder::new().mode(0o700).create(&dir2).unwrap();
+    let fixture2 = Fixture(dir2);
+    let peer2 = fixture2.0.join("peer");
+    fs::write(
+        &peer2,
+        format!(
+            "{INIT}
+read_rpc
+echo '{{\"id\":2,\"result\":{{\"sessionId\":\"s2\"}}}}'
+read_rpc
+sleep 5
+"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&peer2, fs::Permissions::from_mode(0o700)).unwrap();
+    let opts2 = RunOptions {
+        bin_path: peer2.display().to_string(),
+        workspace: fixture2.0.display().to_string(),
+        model: String::new(),
+        effort: String::new(),
+        safety: SafetyMode::Safe,
+        session_id: None,
+        prompt: "hi".into(),
+        images: Vec::new(),
+        agy_orch_planner: None,
+        agy_orch_executor: None,
+    };
+    let (tx2, mut rx2) = mpsc::unbounded_channel();
+    let (cancel_tx2, cancel_rx2) = watch::channel(false);
+    let (_steer2, steer_rx2) = mpsc::unbounded_channel();
+    let mut got_cancel_err = false;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let run = run_agent_turn(AgentKind::Gemini, opts2, tx2, cancel_rx2, steer_rx2);
+        let listen = async {
+            while let Some(ev) = rx2.recv().await {
+                match ev {
+                    BackendEvent::SessionId(..) => {
+                        tokio::time::sleep(Duration::from_millis(40)).await;
+                        let _ = cancel_tx2.send(true);
+                    }
+                    BackendEvent::Error(msg) if msg.contains("Esc") => {
+                        got_cancel_err = true;
+                    }
+                    _ => {}
+                }
+            }
+        };
+        tokio::join!(run, listen);
+    })
+    .await
+    .unwrap();
+    assert!(got_cancel_err);
+    let logged = fs::read_to_string(fixture2.0.join("requests")).unwrap();
+    assert!(
+        !logged.contains("session/prompt"),
+        "unexpected prompt: {logged}"
+    );
+}

@@ -66,6 +66,19 @@ pub(super) async fn server_response(
             if questions.is_empty() {
                 json!({ "jsonrpc": "2.0", "id": req_id, "result": { "answers": {} } })
             } else {
+                if *cancel_rx.borrow() {
+                    let _ = write_rpc(
+                        SERVER,
+                        stdin,
+                        &json!({ "jsonrpc": "2.0", "id": req_id, "result": { "answers": {} } }),
+                    )
+                    .await;
+                    let _ = child.kill().await;
+                    let _ = tx.send(BackendEvent::Error(
+                        "Остановлено пользователем (Esc)".into(),
+                    ));
+                    return None;
+                }
                 let (resp_tx, mut resp_rx) = oneshot::channel();
                 let _ = tx.send(BackendEvent::RequestQuestion(QuestionRequest {
                     agent: AgentKind::Gpt,
@@ -149,6 +162,20 @@ async fn await_permission_from_ui(
             is_allow: false,
         },
     ];
+
+    if *cancel_rx.borrow() {
+        let _ = write_rpc(
+            SERVER,
+            stdin,
+            &json!({ "jsonrpc": "2.0", "id": req_id, "result": { "decision": "cancel" } }),
+        )
+        .await;
+        let _ = child.kill().await;
+        let _ = tx.send(BackendEvent::Error(
+            "Остановлено пользователем (Esc)".to_string(),
+        ));
+        return None;
+    }
 
     let (resp_tx, mut resp_rx) = oneshot::channel();
     let _ = tx.send(BackendEvent::RequestPermission(PermissionRequest {

@@ -235,3 +235,95 @@ fn test_apply_tool_update_scopes_to_current_turn_and_no_double_prefix() {
     assert_eq!(app.thread.messages[6].content, "agy: search query two");
     assert!(app.thread.messages[5].tool_call_id.is_none());
 }
+
+#[tokio::test]
+async fn failed_turn_preserves_last_synced_idx_for_handoff() {
+    let mut app = make_test_app();
+    app.config.agy_bin = "/usr/bin/false".into();
+    app.thread
+        .messages
+        .push(ChatMessage::basic(MessageRole::User, "first"));
+    app.thread.messages.push(ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gpt),
+        "gpt reply",
+    ));
+    assert_eq!(app.thread.last_synced_agy_idx, 0);
+
+    app.mode = ChatMode::Gemini;
+    app.insert_str("continue");
+    app.submit_input();
+    let turn_id = app.agent.active_turn_id;
+    assert_eq!(app.thread.last_synced_agy_idx, 0);
+
+    // Failed turn must not mark unsynced GPT context as already delivered to Gemini.
+    app.handle_app_event(AppEvent::SingleBackend(
+        turn_id,
+        AgentKind::Gemini,
+        BackendEvent::Error("boom".into()),
+    ));
+    assert_eq!(app.thread.last_synced_agy_idx, 0);
+    let (retry_prompt, _) =
+        crate::backend::build_prompt_with_handoff(&app.thread, AgentKind::Gemini, "retry");
+    assert!(retry_prompt.contains("<handoff_context>"));
+    assert!(retry_prompt.contains("gpt reply"));
+
+    // Successful turn advances last_synced_agy_idx.
+    app.insert_str("retry");
+    app.submit_input();
+    let turn_id2 = app.agent.active_turn_id;
+    app.handle_app_event(AppEvent::SingleBackend(
+        turn_id2,
+        AgentKind::Gemini,
+        BackendEvent::Done {
+            final_text: "ok".into(),
+        },
+    ));
+    assert_eq!(app.thread.last_synced_agy_idx, app.thread.messages.len());
+}
+
+#[test]
+fn quotas_loaded_preserves_live_session_and_newer_rate_limits() {
+    use crate::quota::{CodexDiskQuota, DiskQuotaSnapshot};
+    let mut app = make_test_app();
+    app.agent.active_turn_id = 3;
+    app.quota.agy_session_in = 1234;
+    app.quota.agy_session_out = 567;
+    app.quota.agy_status = "LIMIT".into();
+    app.quota.agy_gemini_5h_rem = Some(55.0);
+
+    app.handle_app_event(AppEvent::SingleBackend(
+        3,
+        AgentKind::Gpt,
+        BackendEvent::RateLimits {
+            codex_5h_used: Some(42.0),
+            codex_5h_reset: Some(9_999_999_999),
+            codex_7d_used: Some(15.0),
+            codex_7d_reset: Some(9_999_999_999),
+        },
+    ));
+    assert_eq!(app.quota.codex_5h_used, Some(42.0));
+    assert!(app.quota.updated_at.is_some());
+
+    app.handle_app_event(AppEvent::QuotasLoaded(Box::new(DiskQuotaSnapshot {
+        codex: Some(CodexDiskQuota {
+            codex_5h_used: Some(10.0),
+            codex_5h_reset: Some(9_999_999_999),
+            codex_7d_used: Some(5.0),
+            codex_7d_reset: Some(9_999_999_999),
+            codex_plan: Some("plus".into()),
+            updated_at: Some("2020-01-01T00:00:00Z".into()),
+        }),
+        agy_5h_tokens: 9000,
+        agy_5h_turns: 4,
+        ..DiskQuotaSnapshot::default()
+    })));
+
+    assert_eq!(app.quota.agy_session_in, 1234);
+    assert_eq!(app.quota.agy_session_out, 567);
+    assert_eq!(app.quota.agy_status, "LIMIT");
+    assert_eq!(app.quota.agy_gemini_5h_rem, Some(55.0));
+    assert_eq!(app.quota.codex_5h_used, Some(42.0));
+    assert_eq!(app.quota.codex_plan.as_deref(), Some("plus"));
+    assert_eq!(app.quota.agy_5h_tokens, 9000);
+    assert_eq!(app.quota.agy_5h_turns, 4);
+}

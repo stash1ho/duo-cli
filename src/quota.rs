@@ -89,10 +89,36 @@ pub fn parse_agy_usage_json(raw: &str) -> Option<AgyQuotaSnapshot> {
     }
 }
 
+/// Parsed Codex rate-limit telemetry read from local rollout JSONL logs.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CodexDiskQuota {
+    pub codex_5h_used: Option<f64>,
+    pub codex_5h_reset: Option<i64>,
+    pub codex_7d_used: Option<f64>,
+    pub codex_7d_reset: Option<i64>,
+    pub codex_plan: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Disk-derived quota snapshot merged selectively into live `QuotaInfo`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DiskQuotaSnapshot {
+    pub codex: Option<CodexDiskQuota>,
+    pub agy_5h_tokens: u64,
+    pub agy_5h_turns: u64,
+    pub agy_7d_tokens: u64,
+    pub agy_7d_turns: u64,
+    pub agy_5h_gemini_tokens: u64,
+    pub agy_5h_claude_tokens: u64,
+    pub agy_7d_gemini_tokens: u64,
+    pub agy_7d_claude_tokens: u64,
+}
+
 /// Fetch official AGY account quota via `agy usage --json`.
 pub async fn fetch_agy_usage(agy_bin: &str) -> Option<AgyQuotaSnapshot> {
-    let fut = Command::new(agy_bin).args(["usage", "--json"]).output();
-    let out = tokio::time::timeout(std::time::Duration::from_secs(8), fut)
+    let mut cmd = Command::new(agy_bin);
+    cmd.args(["usage", "--json"]).kill_on_drop(true);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output())
         .await
         .ok()?
         .ok()?;
@@ -127,12 +153,78 @@ pub fn clear_expired_resets(info: &mut QuotaInfo, now_ts: i64) {
     }
 }
 
-/// Refresh both Codex 5h/7d rate-limit telemetry and AGY 5h/7d local usage windows.
-pub fn load_all_quotas(prev: &QuotaInfo) -> QuotaInfo {
-    let mut info = load_codex_quota(prev);
-    load_agy_usage_windows(&mut info);
-    clear_expired_resets(&mut info, Utc::now().timestamp());
-    info
+/// Read disk-backed Codex 5h/7d rate-limit telemetry and AGY 5h/7d local usage windows.
+pub fn load_disk_quotas() -> DiskQuotaSnapshot {
+    let codex_info = load_codex_quota(&QuotaInfo::default());
+    let codex = if codex_info.codex_5h_used.is_some()
+        || codex_info.codex_7d_used.is_some()
+        || codex_info.codex_plan.is_some()
+        || codex_info.updated_at.is_some()
+    {
+        Some(CodexDiskQuota {
+            codex_5h_used: codex_info.codex_5h_used,
+            codex_5h_reset: codex_info.codex_5h_reset,
+            codex_7d_used: codex_info.codex_7d_used,
+            codex_7d_reset: codex_info.codex_7d_reset,
+            codex_plan: codex_info.codex_plan,
+            updated_at: codex_info.updated_at,
+        })
+    } else {
+        None
+    };
+
+    let mut agy_info = QuotaInfo::default();
+    load_agy_usage_windows(&mut agy_info);
+    DiskQuotaSnapshot {
+        codex,
+        agy_5h_tokens: agy_info.agy_5h_tokens,
+        agy_5h_turns: agy_info.agy_5h_turns,
+        agy_7d_tokens: agy_info.agy_7d_tokens,
+        agy_7d_turns: agy_info.agy_7d_turns,
+        agy_5h_gemini_tokens: agy_info.agy_5h_gemini_tokens,
+        agy_5h_claude_tokens: agy_info.agy_5h_claude_tokens,
+        agy_7d_gemini_tokens: agy_info.agy_7d_gemini_tokens,
+        agy_7d_claude_tokens: agy_info.agy_7d_claude_tokens,
+    }
+}
+
+/// Selectively merge a disk-derived quota snapshot into `info` without clobbering newer live fields.
+pub fn apply_disk_quota(info: &mut QuotaInfo, snap: DiskQuotaSnapshot, now_ts: i64) {
+    info.agy_5h_tokens = snap.agy_5h_tokens;
+    info.agy_5h_turns = snap.agy_5h_turns;
+    info.agy_7d_tokens = snap.agy_7d_tokens;
+    info.agy_7d_turns = snap.agy_7d_turns;
+    info.agy_5h_gemini_tokens = snap.agy_5h_gemini_tokens;
+    info.agy_5h_claude_tokens = snap.agy_5h_claude_tokens;
+    info.agy_7d_gemini_tokens = snap.agy_7d_gemini_tokens;
+    info.agy_7d_claude_tokens = snap.agy_7d_claude_tokens;
+
+    if let Some(codex) = snap.codex {
+        let cur_dt = info
+            .updated_at
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok());
+        let disk_dt = codex
+            .updated_at
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok());
+        let apply_limits = (info.codex_5h_used.is_none() && info.codex_7d_used.is_none())
+            || info.updated_at.is_none()
+            || matches!((disk_dt, cur_dt), (Some(d), Some(c)) if d >= c);
+
+        if apply_limits {
+            info.codex_5h_used = codex.codex_5h_used;
+            info.codex_5h_reset = codex.codex_5h_reset;
+            info.codex_7d_used = codex.codex_7d_used;
+            info.codex_7d_reset = codex.codex_7d_reset;
+            info.codex_plan = codex.codex_plan;
+            info.updated_at = codex.updated_at;
+        } else if codex.codex_plan.is_some() && info.codex_plan.is_none() {
+            info.codex_plan = codex.codex_plan;
+        }
+    }
+
+    clear_expired_resets(info, now_ts);
 }
 
 /// Refresh Codex 5h/7d rate-limit telemetry from the newest session JSONL logs.
@@ -443,5 +535,68 @@ mod tests {
             },
         );
         assert!(q.agy_status.is_empty());
+    }
+
+    #[test]
+    fn test_apply_disk_quota_preserves_live_fields_and_newer_codex_timestamp() {
+        let mut q = QuotaInfo {
+            codex_5h_used: Some(61.0),
+            codex_5h_reset: Some(5000),
+            codex_7d_used: Some(20.0),
+            codex_7d_reset: Some(9000),
+            updated_at: Some("2026-12-19T12:00:00Z".into()),
+            agy_session_in: 500,
+            agy_session_out: 250,
+            agy_status: "LIMIT".into(),
+            agy_gemini_5h_rem: Some(12.0),
+            ..QuotaInfo::default()
+        };
+
+        // Older disk snapshot must not overwrite newer live rate limits, but still fills missing plan & AGY windows.
+        apply_disk_quota(
+            &mut q,
+            DiskQuotaSnapshot {
+                codex: Some(CodexDiskQuota {
+                    codex_5h_used: Some(10.0),
+                    codex_5h_reset: Some(4000),
+                    codex_7d_used: Some(5.0),
+                    codex_7d_reset: Some(8000),
+                    codex_plan: Some("pro".into()),
+                    updated_at: Some("2026-12-19T11:00:00Z".into()),
+                }),
+                agy_5h_tokens: 7777,
+                agy_5h_turns: 3,
+                ..DiskQuotaSnapshot::default()
+            },
+            2000,
+        );
+        assert_eq!(q.codex_5h_used, Some(61.0));
+        assert_eq!(q.codex_plan.as_deref(), Some("pro"));
+        assert_eq!(q.agy_session_in, 500);
+        assert_eq!(q.agy_session_out, 250);
+        assert_eq!(q.agy_status, "LIMIT");
+        assert_eq!(q.agy_gemini_5h_rem, Some(12.0));
+        assert_eq!(q.agy_5h_tokens, 7777);
+
+        // Newer disk snapshot updates Codex rate limits and clears expired reset windows.
+        apply_disk_quota(
+            &mut q,
+            DiskQuotaSnapshot {
+                codex: Some(CodexDiskQuota {
+                    codex_5h_used: Some(88.0),
+                    codex_5h_reset: Some(1000),
+                    codex_7d_used: Some(33.0),
+                    codex_7d_reset: Some(9000),
+                    codex_plan: Some("plus".into()),
+                    updated_at: Some("2026-12-19T13:00:00Z".into()),
+                }),
+                ..DiskQuotaSnapshot::default()
+            },
+            2000,
+        );
+        assert_eq!(q.codex_5h_used, Some(0.0));
+        assert_eq!(q.codex_5h_reset, None);
+        assert_eq!(q.codex_7d_used, Some(33.0));
+        assert_eq!(q.codex_plan.as_deref(), Some("plus"));
     }
 }
