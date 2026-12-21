@@ -201,4 +201,6 @@ mod tests {
 }
 
 #[cfg(all(test, unix))]
+mod process_lifecycle_tests;
+#[cfg(all(test, unix))]
 mod subprocess_tests;

@@ -111,14 +111,15 @@ impl App {
         let (btx, mut brx) = mpsc::unbounded_channel::<BashEvent>();
         let ws = self.thread.workspace.clone();
         let shell = self.config.bash_shell.clone();
-        tokio::spawn(run_bash_command(command, ws, shell, btx, cancel_rx));
+        let runner_handle = tokio::spawn(run_bash_command(command, ws, shell, btx, cancel_rx));
 
         let app_tx = self.tx.clone();
-        tokio::spawn(async move {
+        let forwarder_handle = tokio::spawn(async move {
             while let Some(ev) = brx.recv().await {
                 let _ = app_tx.send(AppEvent::Bash(turn_id, ev));
             }
         });
+        self.agent.set_active_tasks(runner_handle, forwarder_handle);
     }
 
     pub(in crate::app) fn set_bash_mode(&mut self, active: bool) {

@@ -1,9 +1,12 @@
 use super::SERVER;
 use crate::backend::agy::permissions::permission_response;
 use crate::backend::agy::protocol::{build_agy_acp_args, build_agy_prompt_blocks};
-use crate::backend::agy::setup::start_prompt;
+use crate::backend::agy::setup::{start_prompt, SetupError};
 use crate::backend::agy::state::AgyAcpState;
-use crate::backend::shared::rpc::{spawn_rpc_process, write_rpc};
+use crate::backend::shared::process::{RpcProcess, EOF_WAIT_TIMEOUT, GRACEFUL_EXIT_TIMEOUT};
+use crate::backend::shared::rpc::{
+    write_rpc, write_rpc_best_effort, RpcWriteResult, CANCEL_WRITE_TIMEOUT,
+};
 use crate::backend::RunOptions;
 use crate::types::{truncate_chars, AgentKind, BackendEvent, QuestionRequest, SteerMessage};
 use serde_json::{json, Value};
@@ -23,7 +26,7 @@ pub(in crate::backend) async fn run_agy_turn(
         return;
     }
 
-    let proc = match spawn_rpc_process(
+    let mut proc = match RpcProcess::spawn(
         SERVER,
         &opts.bin_path,
         &opts.workspace,
@@ -35,43 +38,44 @@ pub(in crate::backend) async fn run_agy_turn(
             return;
         }
     };
-    let mut child = proc.child;
-    let mut stdin = proc.stdin;
-    let mut lines = proc.lines;
-    let stderr_task = proc.stderr_task;
-    let Some((sid, mut prompt_id, mut next_id)) = start_prompt(
-        &opts,
-        &mut lines,
-        &tx,
-        &mut cancel_rx,
-        &mut stdin,
-        &mut child,
-    )
-    .await
-    else {
-        stderr_task.abort();
-        return;
-    };
+    let (sid, mut prompt_id, mut next_id) =
+        match start_prompt(&opts, &mut proc, &tx, &mut cancel_rx).await {
+            Ok(ids) => ids,
+            Err(SetupError::Cancelled) => {
+                proc.cancel_and_shutdown(None).await;
+                let _ = tx.send(BackendEvent::Error(
+                    "Остановлено пользователем (Esc)".to_string(),
+                ));
+                return;
+            }
+            Err(SetupError::Failed(msg)) => {
+                let exit = proc.shutdown_on_error(true).await;
+                let err_msg = if msg.contains("закрыл поток") && !exit.stderr.trim().is_empty()
+                {
+                    truncate_chars(exit.stderr.trim(), 400)
+                } else {
+                    msg
+                };
+                let _ = tx.send(BackendEvent::Error(err_msg));
+                return;
+            }
+        };
+
     // 6. Stream session updates + interactive permission RPCs + Send Immediately steering
     let mut state = AgyAcpState::default();
     let mut prompt_finished = false;
+    let mut read_err: Option<String> = None;
     let mut steer_open = true;
     let mut cancel_open = true;
+    let cancel_payload = json!({
+        "jsonrpc": "2.0",
+        "method": "session/cancel",
+        "params": { "sessionId": sid }
+    });
 
     loop {
         if *cancel_rx.borrow() {
-            let _ = write_rpc(
-                SERVER,
-                &mut stdin,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "method": "session/cancel",
-                    "params": { "sessionId": sid }
-                }),
-            )
-            .await;
-            stderr_task.abort();
-            let _ = child.kill().await;
+            proc.cancel_and_shutdown(Some(&cancel_payload)).await;
             let _ = tx.send(BackendEvent::Error(
                 "Остановлено пользователем (Esc)".to_string(),
             ));
@@ -85,18 +89,7 @@ pub(in crate::backend) async fn run_agy_turn(
                     continue;
                 }
                 if *cancel_rx.borrow() {
-                    let _ = write_rpc(
-                        SERVER,
-                        &mut stdin,
-                        &json!({
-                            "jsonrpc": "2.0",
-                            "method": "session/cancel",
-                            "params": { "sessionId": sid }
-                        }),
-                    )
-                    .await;
-                    stderr_task.abort();
-                    let _ = child.kill().await;
+                    proc.cancel_and_shutdown(Some(&cancel_payload)).await;
                     let _ = tx.send(BackendEvent::Error("Остановлено пользователем (Esc)".to_string()));
                     return;
                 }
@@ -107,29 +100,26 @@ pub(in crate::backend) async fn run_agy_turn(
                     Some(steer) => {
                         // Gracefully cancel current prompt and immediately start the new prompt
                         // on the same warm `agy acp` session.
-                        if write_rpc(
-                            SERVER,
-                            &mut stdin,
-                            &json!({
-                                "jsonrpc": "2.0",
-                                "method": "session/cancel",
-                                "params": { "sessionId": sid }
-                            }),
-                        )
-                        .await
-                        .is_err()
-                        {
-                            let _ = child.kill().await;
-                            stderr_task.abort();
-                            let _ = tx.send(BackendEvent::SteerFallback(steer));
-                            return;
+                        match write_rpc(SERVER, &mut proc, &cancel_payload, &mut cancel_rx).await {
+                            RpcWriteResult::Written => {}
+                            RpcWriteResult::Cancelled => {
+                                proc.cancel_and_shutdown(None).await;
+                                let _ = tx.send(BackendEvent::Error(
+                                    "Остановлено пользователем (Esc)".to_string(),
+                                ));
+                                return;
+                            }
+                            RpcWriteResult::Err(_) => {
+                                proc.cancel_and_shutdown(None).await;
+                                let _ = tx.send(BackendEvent::SteerFallback(steer));
+                                return;
+                            }
                         }
 
                         // Drain briefly until the cancelled session/prompt settles.
                         let deadline = tokio::time::Instant::now() + Duration::from_millis(2000);
                         let mut settled = false;
                         while tokio::time::Instant::now() < deadline {
-                            let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
                             let next_res = tokio::select! {
                                 changed = cancel_rx.changed(), if cancel_open => {
                                     if changed.is_err() {
@@ -137,8 +127,7 @@ pub(in crate::backend) async fn run_agy_turn(
                                         continue;
                                     }
                                     if *cancel_rx.borrow() {
-                                        stderr_task.abort();
-                                        let _ = child.kill().await;
+                                        proc.cancel_and_shutdown(None).await;
                                         let _ = tx.send(BackendEvent::Error(
                                             "Остановлено пользователем (Esc)".to_string(),
                                         ));
@@ -146,7 +135,7 @@ pub(in crate::backend) async fn run_agy_turn(
                                     }
                                     continue;
                                 }
-                                r = tokio::time::timeout(rem, lines.next_line()) => r,
+                                r = tokio::time::timeout_at(deadline, proc.lines.next_line()) => r,
                             };
                             match next_res {
                                 Ok(Ok(Some(l))) => {
@@ -163,16 +152,18 @@ pub(in crate::backend) async fn run_agy_turn(
                                             v.get("method").and_then(Value::as_str),
                                         ) {
                                             if method == "session/request_permission" {
-                                                let _ = write_rpc(
-                                                    SERVER,
-                                                    &mut stdin,
-                                                    &json!({
-                                                        "jsonrpc": "2.0",
-                                                        "id": req_id,
-                                                        "result": { "outcome": { "outcome": "cancelled" } }
-                                                    }),
-                                                )
-                                                .await;
+                                                if let Some(ref mut stdin) = proc.stdin {
+                                                    write_rpc_best_effort(
+                                                        stdin,
+                                                        &json!({
+                                                            "jsonrpc": "2.0",
+                                                            "id": req_id,
+                                                            "result": { "outcome": { "outcome": "cancelled" } }
+                                                        }),
+                                                        CANCEL_WRITE_TIMEOUT,
+                                                    )
+                                                    .await;
+                                                }
                                             }
                                         }
                                     }
@@ -182,8 +173,7 @@ pub(in crate::backend) async fn run_agy_turn(
                         }
 
                         if !settled {
-                            let _ = child.kill().await;
-                            stderr_task.abort();
+                            proc.cancel_and_shutdown(None).await;
                             let _ = tx.send(BackendEvent::SteerFallback(steer));
                             return;
                         }
@@ -191,23 +181,32 @@ pub(in crate::backend) async fn run_agy_turn(
                         let new_blocks = build_agy_prompt_blocks(&steer.prompt, &steer.images).await;
                         prompt_id = next_id;
                         next_id += 1;
-                        if write_rpc(
+                        match write_rpc(
                             SERVER,
-                            &mut stdin,
+                            &mut proc,
                             &json!({
                                 "jsonrpc": "2.0",
                                 "id": prompt_id,
                                 "method": "session/prompt",
                                 "params": { "sessionId": sid, "prompt": new_blocks }
                             }),
+                            &mut cancel_rx,
                         )
                         .await
-                        .is_err()
                         {
-                            let _ = child.kill().await;
-                            stderr_task.abort();
-                            let _ = tx.send(BackendEvent::SteerFallback(steer));
-                            return;
+                            RpcWriteResult::Written => {}
+                            RpcWriteResult::Cancelled => {
+                                proc.cancel_and_shutdown(None).await;
+                                let _ = tx.send(BackendEvent::Error(
+                                    "Остановлено пользователем (Esc)".to_string(),
+                                ));
+                                return;
+                            }
+                            RpcWriteResult::Err(_) => {
+                                proc.cancel_and_shutdown(None).await;
+                                let _ = tx.send(BackendEvent::SteerFallback(steer));
+                                return;
+                            }
                         }
 
                         state = AgyAcpState::default();
@@ -223,12 +222,12 @@ pub(in crate::backend) async fn run_agy_turn(
                     }
                 }
             }
-            res = lines.next_line() => {
+            res = proc.lines.next_line() => {
                 match res {
                     Ok(Some(l)) => l,
                     Ok(None) => break,
                     Err(e) => {
-                        let _ = tx.send(BackendEvent::Error(format!("Ошибка чтения agy acp: {e}")));
+                        read_err = Some(format!("Ошибка чтения agy acp: {e}"));
                         break;
                     }
                 }
@@ -251,10 +250,8 @@ pub(in crate::backend) async fn run_agy_turn(
                     .get("message")
                     .and_then(Value::as_str)
                     .unwrap_or("Ошибка выполнения agy acp");
+                proc.shutdown_on_error(false).await;
                 let _ = tx.send(BackendEvent::Error(msg.to_string()));
-                drop(stdin);
-                stderr_task.abort();
-                let _ = child.kill().await;
                 return;
             }
 
@@ -288,25 +285,33 @@ pub(in crate::backend) async fn run_agy_turn(
         ) {
             if method == "session/request_permission" {
                 let Some(rpc_resp) =
-                    permission_response(&v, req_id, &tx, &mut cancel_rx, &mut stdin, &mut child)
-                        .await
+                    permission_response(&v, req_id, &tx, &mut cancel_rx, &mut proc).await
                 else {
-                    stderr_task.abort();
                     return;
                 };
-                if let Err(e) = write_rpc(SERVER, &mut stdin, &rpc_resp).await {
-                    let _ = tx.send(BackendEvent::Error(e));
-                    break;
+                match write_rpc(SERVER, &mut proc, &rpc_resp, &mut cancel_rx).await {
+                    RpcWriteResult::Written => {}
+                    RpcWriteResult::Cancelled => {
+                        proc.cancel_and_shutdown(Some(&cancel_payload)).await;
+                        let _ = tx.send(BackendEvent::Error(
+                            "Остановлено пользователем (Esc)".to_string(),
+                        ));
+                        return;
+                    }
+                    RpcWriteResult::Err(e) => {
+                        read_err = Some(e);
+                        break;
+                    }
                 }
-            } else {
-                let _ = write_rpc(
-                    SERVER,
-                    &mut stdin,
+            } else if let Some(ref mut stdin) = proc.stdin {
+                write_rpc_best_effort(
+                    stdin,
                     &json!({
                         "jsonrpc": "2.0",
                         "id": req_id,
                         "error": { "code": -32601, "message": format!("Unsupported method: {method}") }
                     }),
+                    CANCEL_WRITE_TIMEOUT,
                 )
                 .await;
             }
@@ -323,15 +328,37 @@ pub(in crate::backend) async fn run_agy_turn(
         }
     }
 
-    drop(stdin);
-    let err_text = if !prompt_finished {
-        let _ = child.wait().await;
-        stderr_task.await.unwrap_or_default()
-    } else {
-        let _ = child.kill().await;
-        stderr_task.abort();
-        String::new()
-    };
+    if !prompt_finished {
+        let exit = proc
+            .finish_after_eof(&mut cancel_rx, EOF_WAIT_TIMEOUT)
+            .await;
+        if *cancel_rx.borrow() {
+            let _ = tx.send(BackendEvent::Error(
+                "Остановлено пользователем (Esc)".to_string(),
+            ));
+            return;
+        }
+        let msg = if let Some(err) = read_err {
+            err
+        } else if let Some(ref te) = state.last_tool_error {
+            format!(
+                "agy не вернул ответ (ошибка инструмента: {})",
+                truncate_chars(te, 300)
+            )
+        } else if !exit.stderr.trim().is_empty() {
+            truncate_chars(exit.stderr.trim(), 400)
+        } else if exit.timed_out {
+            "agy acp закрыл поток, но не завершился вовремя (процесс остановлен)".to_string()
+        } else if let Some(st) = exit.status {
+            format!("agy acp завершился преждевременно ({:?})", st.code())
+        } else {
+            "agy acp завершился без финального ответа".to_string()
+        };
+        let _ = tx.send(BackendEvent::Error(msg));
+        return;
+    }
+
+    let _ = proc.finish_graceful(GRACEFUL_EXIT_TIMEOUT, false).await;
 
     if let Some(questions) = state.pending_questions.take() {
         let _ = tx.send(BackendEvent::RequestQuestion(QuestionRequest {
@@ -351,8 +378,6 @@ pub(in crate::backend) async fn run_agy_turn(
                 "agy не вернул ответ (ошибка инструмента: {})",
                 truncate_chars(te, 300)
             )
-        } else if !err_text.trim().is_empty() {
-            truncate_chars(err_text.trim(), 400)
         } else {
             "agy завершил ход без текстового ответа".to_string()
         };

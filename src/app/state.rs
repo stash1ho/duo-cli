@@ -165,6 +165,9 @@ pub(super) struct AgentRuntimeState {
     pub(super) active_agent: Option<AgentKind>,
     pub(super) active_turn_id: u64,
     pub(super) queued_prompts: VecDeque<QueuedPrompt>,
+    pub(super) active_task: Option<tokio::task::JoinHandle<()>>,
+    pub(super) active_forwarder: Option<tokio::task::JoinHandle<()>>,
+    pub(super) draining_tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
 impl AgentRuntimeState {
@@ -179,6 +182,30 @@ impl AgentRuntimeState {
 
     pub(super) fn is_current_turn(&self, turn_id: u64) -> bool {
         turn_id == self.active_turn_id
+    }
+
+    pub(super) fn set_active_tasks(
+        &mut self,
+        runner: tokio::task::JoinHandle<()>,
+        forwarder: tokio::task::JoinHandle<()>,
+    ) {
+        self.move_active_to_draining();
+        self.active_task = Some(runner);
+        self.active_forwarder = Some(forwarder);
+    }
+
+    pub(super) fn move_active_to_draining(&mut self) {
+        self.draining_tasks.retain(|h| !h.is_finished());
+        if let Some(h) = self.active_task.take() {
+            if !h.is_finished() {
+                self.draining_tasks.push(h);
+            }
+        }
+        if let Some(h) = self.active_forwarder.take() {
+            if !h.is_finished() {
+                self.draining_tasks.push(h);
+            }
+        }
     }
 }
 
@@ -416,6 +443,7 @@ pub(crate) struct App {
 
     pub(super) tx: mpsc::UnboundedSender<AppEvent>,
     pub(super) history: HistoryStore,
+    pub(super) bg_tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
 impl App {
@@ -516,6 +544,7 @@ impl App {
             should_quit: false,
             tx,
             history,
+            bg_tasks: Vec::new(),
         };
 
         if let Some(id) = resume_id {
@@ -528,7 +557,7 @@ impl App {
             let ctx = app.tx.clone();
             let flush_handle = app.history.flush_handle();
             let paths = app.history.paths().clone();
-            tokio::spawn(async move {
+            let handle = tokio::spawn(async move {
                 let flush_res = flush_handle.flush().await;
                 let loaded = list_all_chats_in(&paths, &agy_bin).await;
                 let _ = ctx.send(AppEvent::ContinueLatestLoaded(loaded.items));
@@ -539,6 +568,7 @@ impl App {
                     let _ = ctx.send(AppEvent::SaveError(warning));
                 }
             });
+            app.track_bg_task(handle);
         } else if startup_action == StartupAction::OpenChats {
             app.open_chat_list();
         }
@@ -546,14 +576,22 @@ impl App {
         // Load AGY models and initial quotas asynchronously at startup.
         let agy_bin = app.config.agy_bin.clone();
         let mtx = app.tx.clone();
-        tokio::spawn(async move {
+        let models_handle = tokio::spawn(async move {
             let models = load_agy_models(&agy_bin).await;
             let _ = mtx.send(AppEvent::AgyModelsLoaded(models));
         });
+        app.track_bg_task(models_handle);
         app.spawn_quota_refresh();
         app.spawn_agy_usage_fetch();
 
         app
+    }
+
+    pub(in crate::app) fn track_bg_task(&mut self, handle: tokio::task::JoinHandle<()>) {
+        self.bg_tasks.retain(|h| !h.is_finished());
+        if !handle.is_finished() {
+            self.bg_tasks.push(handle);
+        }
     }
 
     pub(super) fn set_notice(&mut self, msg: impl Into<String>) {

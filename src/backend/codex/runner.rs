@@ -1,9 +1,10 @@
 use super::SERVER;
 use crate::backend::codex::permissions::server_response;
 use crate::backend::codex::protocol::{fallback_input, steer_params};
-use crate::backend::codex::setup::start_prompt;
+use crate::backend::codex::setup::{start_prompt, SetupError};
 use crate::backend::codex::state::CodexAppState;
-use crate::backend::shared::rpc::{spawn_rpc_process, write_rpc};
+use crate::backend::shared::process::{RpcProcess, EOF_WAIT_TIMEOUT, GRACEFUL_EXIT_TIMEOUT};
+use crate::backend::shared::rpc::{write_rpc, RpcWriteResult};
 use crate::backend::RunOptions;
 use crate::types::{truncate_chars, AgentKind, BackendEvent, SteerMessage};
 use serde_json::{json, Value};
@@ -23,7 +24,7 @@ pub(in crate::backend) async fn run_codex_turn(
         return;
     }
 
-    let proc = match spawn_rpc_process(
+    let mut proc = match RpcProcess::spawn(
         SERVER,
         &opts.bin_path,
         &opts.workspace,
@@ -35,23 +36,29 @@ pub(in crate::backend) async fn run_codex_turn(
             return;
         }
     };
-    let mut child = proc.child;
-    let mut stdin = proc.stdin;
-    let mut lines = proc.lines;
-    let stderr_task = proc.stderr_task;
-    let Some((tid, turn_req_id, mut next_id)) = start_prompt(
-        &opts,
-        &mut lines,
-        &tx,
-        &mut cancel_rx,
-        &mut stdin,
-        &mut child,
-    )
-    .await
-    else {
-        stderr_task.abort();
-        return;
-    };
+    let (tid, turn_req_id, mut next_id) =
+        match start_prompt(&opts, &mut proc, &tx, &mut cancel_rx).await {
+            Ok(ids) => ids,
+            Err(SetupError::Cancelled) => {
+                proc.cancel_and_shutdown(None).await;
+                let _ = tx.send(BackendEvent::Error(
+                    "Остановлено пользователем (Esc)".to_string(),
+                ));
+                return;
+            }
+            Err(SetupError::Failed(msg)) => {
+                let exit = proc.shutdown_on_error(true).await;
+                let err_msg = if msg.contains("закрыл поток") && !exit.stderr.trim().is_empty()
+                {
+                    truncate_chars(exit.stderr.trim(), 400)
+                } else {
+                    msg
+                };
+                let _ = tx.send(BackendEvent::Error(err_msg));
+                return;
+            }
+        };
+
     // 4. Main event loop
     let mut state = CodexAppState::default();
     let mut queued = VecDeque::new();
@@ -73,8 +80,11 @@ pub(in crate::backend) async fn run_codex_turn(
                     "params": steer_params(&tid, active_turn, &steer),
                 });
                 pending_steer_reqs.insert(id, steer);
-                if write_rpc(SERVER, &mut stdin, &request).await.is_err() {
-                    break 'turn None;
+                match write_rpc(SERVER, &mut proc, &request, &mut cancel_rx).await {
+                    RpcWriteResult::Written => {}
+                    RpcWriteResult::Cancelled | RpcWriteResult::Err(_) => {
+                        break 'turn None;
+                    }
                 }
             }
         }
@@ -91,7 +101,7 @@ pub(in crate::backend) async fn run_codex_turn(
                 }
                 continue;
             }
-            res = lines.next_line() => {
+            res = proc.lines.next_line() => {
                 match res {
                     Ok(Some(l)) => l,
                     Ok(None) => break None,
@@ -138,22 +148,15 @@ pub(in crate::backend) async fn run_codex_turn(
             v.get("id").cloned(),
             v.get("method").and_then(Value::as_str),
         ) {
-            let Some(rpc_resp) = server_response(
-                &v,
-                req_id,
-                method,
-                &tx,
-                &mut cancel_rx,
-                &mut stdin,
-                &mut child,
-            )
-            .await
+            let Some(rpc_resp) =
+                server_response(&v, req_id, method, &tx, &mut cancel_rx, &mut proc).await
             else {
-                stderr_task.abort();
                 return;
             };
-            if let Err(e) = write_rpc(SERVER, &mut stdin, &rpc_resp).await {
-                break Some(BackendEvent::Error(e));
+            match write_rpc(SERVER, &mut proc, &rpc_resp, &mut cancel_rx).await {
+                RpcWriteResult::Written => {}
+                RpcWriteResult::Cancelled => break None,
+                RpcWriteResult::Err(e) => break Some(BackendEvent::Error(e)),
             }
             continue;
         }
@@ -206,50 +209,46 @@ pub(in crate::backend) async fn run_codex_turn(
     let cancelled = *cancel_rx.borrow();
     let fallback = fallback_input(pending_steer_reqs, queued);
     let interrupt = cancelled || fallback.is_some();
+
     if interrupt {
-        if let Some(active_turn) = state.turn_id {
-            let _ = write_rpc(
-                SERVER,
-                &mut stdin,
-                &json!({
-                    "jsonrpc": "2.0", "id": next_id, "method": "turn/interrupt",
-                    "params": { "threadId": tid, "turnId": active_turn }
-                }),
-            )
-            .await;
-        }
-    }
-    drop(stdin);
-    let event = if cancelled {
-        Some(BackendEvent::Error(
-            "Остановлено пользователем (Esc)".into(),
-        ))
-    } else {
-        fallback.map(BackendEvent::SteerFallback).or(terminal)
-    };
-    if let Some(event) = event {
-        // Give the server a short chance to process interrupt before forcing exit.
-        if !interrupt
-            || tokio::time::timeout(std::time::Duration::from_millis(100), child.wait())
-                .await
-                .is_err()
-        {
-            let _ = child.kill().await;
-        }
-        stderr_task.abort();
+        let interrupt_rpc = state.turn_id.as_deref().map(|active_turn| {
+            json!({
+                "jsonrpc": "2.0", "id": next_id, "method": "turn/interrupt",
+                "params": { "threadId": tid, "turnId": active_turn }
+            })
+        });
+        proc.cancel_and_shutdown(interrupt_rpc.as_ref()).await;
+        let event = if cancelled {
+            BackendEvent::Error("Остановлено пользователем (Esc)".into())
+        } else {
+            BackendEvent::SteerFallback(fallback.unwrap())
+        };
+        let _ = tx.send(event);
+    } else if let Some(event) = terminal {
+        let _ = proc.finish_graceful(GRACEFUL_EXIT_TIMEOUT, false).await;
         let _ = tx.send(event);
     } else {
-        let status = child.wait().await;
-        let err_text = stderr_task.await.unwrap_or_default();
-        let msg = match status {
-            Ok(st) if !st.success() && !err_text.trim().is_empty() => {
-                truncate_chars(err_text.trim(), 400)
-            }
-            Ok(st) => format!(
+        let exit = proc
+            .finish_after_eof(&mut cancel_rx, EOF_WAIT_TIMEOUT)
+            .await;
+        if *cancel_rx.borrow() {
+            let _ = tx.send(BackendEvent::Error(
+                "Остановлено пользователем (Esc)".into(),
+            ));
+            return;
+        }
+        let msg = if !exit.stderr.trim().is_empty() {
+            truncate_chars(exit.stderr.trim(), 400)
+        } else if exit.timed_out {
+            "codex app-server закрыл поток, но не завершился вовремя (процесс остановлен)"
+                .to_string()
+        } else if let Some(st) = exit.status {
+            format!(
                 "codex app-server завершился преждевременно ({:?})",
                 st.code()
-            ),
-            Err(e) => format!("Ошибка ожидания codex app-server: {e}"),
+            )
+        } else {
+            "codex app-server завершился без финального ответа".to_string()
         };
         let _ = tx.send(BackendEvent::Error(msg));
     }

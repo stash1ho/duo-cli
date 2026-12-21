@@ -27,10 +27,30 @@ fn resolve_open_target(raw_url: &str) -> String {
     }
 }
 
-/// Open a URL or local `file://` path asynchronously without blocking or corrupting the TUI.
+/// Open a URL or local `file://` path asynchronously without blocking, corrupting the TUI, or leaving zombies.
 pub(crate) fn spawn_open_link(url: &str) {
     let url = url.to_string();
-    tokio::task::spawn_blocking(move || {
+    if let Ok(rt) = tokio::runtime::Handle::try_current() {
+        rt.spawn(async move {
+            let target = tokio::task::spawn_blocking(move || resolve_open_target(&url))
+                .await
+                .unwrap_or_default();
+            if target.is_empty() {
+                return;
+            }
+            // Do NOT set kill_on_drop: launched browser/editor should outlive duo.
+            // Await xdg-open itself so it is reaped and does not remain a zombie.
+            if let Ok(mut child) = tokio::process::Command::new("xdg-open")
+                .arg(&target)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                let _ = child.wait().await;
+            }
+        });
+    } else {
         let target = resolve_open_target(&url);
         let _ = StdCommand::new("xdg-open")
             .arg(&target)
@@ -38,5 +58,5 @@ pub(crate) fn spawn_open_link(url: &str) {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn();
-    });
+    }
 }

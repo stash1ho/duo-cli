@@ -1,9 +1,8 @@
-use super::SERVER;
 use crate::backend::agy::tools::parse_acp_tool_summary;
-use crate::backend::shared::rpc::{request_ui_response, RpcUiCtx};
+use crate::backend::shared::process::RpcProcess;
+use crate::backend::shared::rpc::request_ui_response;
 use crate::types::{AgentKind, BackendEvent, PermissionOption, PermissionRequest};
 use serde_json::{json, Value};
-use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, watch};
 
 pub(super) async fn permission_response(
@@ -11,8 +10,7 @@ pub(super) async fn permission_response(
     req_id: Value,
     tx: &mpsc::UnboundedSender<BackendEvent>,
     cancel_rx: &mut watch::Receiver<bool>,
-    stdin: &mut ChildStdin,
-    child: &mut tokio::process::Child,
+    proc: &mut RpcProcess,
 ) -> Option<Value> {
     let params = v.get("params").unwrap_or(&Value::Null);
     let tool_call = params.get("toolCall").unwrap_or(&Value::Null);
@@ -58,25 +56,15 @@ pub(super) async fn permission_response(
         "id": req_id,
         "result": { "outcome": { "outcome": "cancelled" } }
     });
-    let decision = request_ui_response(
-        RpcUiCtx {
-            server: SERVER,
-            tx,
-            cancel_rx,
-            stdin,
-            child,
-        },
-        cancel_rpc,
-        |responder| {
-            BackendEvent::RequestPermission(PermissionRequest {
-                agent: AgentKind::Gemini,
-                title,
-                detail,
-                options,
-                responder,
-            })
-        },
-    )
+    let decision = request_ui_response(proc, tx, cancel_rx, cancel_rpc, |responder| {
+        BackendEvent::RequestPermission(PermissionRequest {
+            agent: AgentKind::Gemini,
+            title,
+            detail,
+            options,
+            responder,
+        })
+    })
     .await?;
 
     let rpc_resp = match decision {

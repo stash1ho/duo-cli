@@ -1,25 +1,54 @@
 use super::SERVER;
 use crate::backend::codex::protocol::{codex_safety_params, input_items};
-use crate::backend::shared::rpc::{read_response_for_id, write_rpc};
+use crate::backend::shared::process::RpcProcess;
+use crate::backend::shared::rpc::{
+    read_response_for_id, write_rpc, write_rpc_best_effort, ReadResponseError, RpcWriteResult,
+    RPC_WRITE_TIMEOUT,
+};
 use crate::backend::RunOptions;
 use crate::types::{AgentKind, BackendEvent};
 use serde_json::{json, Value};
-use tokio::io::BufReader;
-use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, watch};
+
+pub(super) enum SetupError {
+    Cancelled,
+    Failed(String),
+}
+
+async fn send_step(
+    proc: &mut RpcProcess,
+    payload: &Value,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> Result<(), SetupError> {
+    match write_rpc(SERVER, proc, payload, cancel_rx).await {
+        RpcWriteResult::Written => Ok(()),
+        RpcWriteResult::Cancelled => Err(SetupError::Cancelled),
+        RpcWriteResult::Err(e) => Err(SetupError::Failed(e)),
+    }
+}
+
+async fn read_step(
+    proc: &mut RpcProcess,
+    req_id: i64,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> Result<Value, SetupError> {
+    read_response_for_id(SERVER, proc, req_id, cancel_rx)
+        .await
+        .map_err(|e| match e {
+            ReadResponseError::Cancelled => SetupError::Cancelled,
+            ReadResponseError::Err(msg) => SetupError::Failed(msg),
+        })
+}
 
 pub(super) async fn start_prompt(
     opts: &RunOptions,
-    lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    proc: &mut RpcProcess,
     tx: &mpsc::UnboundedSender<BackendEvent>,
     cancel_rx: &mut watch::Receiver<bool>,
-    stdin: &mut ChildStdin,
-    child: &mut tokio::process::Child,
-) -> Option<(String, i64, i64)> {
+) -> Result<(String, i64, i64), SetupError> {
     // 1. initialize + initialized notification
-    if let Err(e) = write_rpc(
-        SERVER,
-        stdin,
+    send_step(
+        proc,
         &json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -29,35 +58,25 @@ pub(super) async fn start_prompt(
                 "capabilities": { "experimentalApi": true }
             }
         }),
+        cancel_rx,
     )
-    .await
-    {
-        let _ = tx.send(BackendEvent::Error(e));
-        return None;
+    .await?;
+    let init_resp = read_step(proc, 1, cancel_rx).await?;
+    if init_resp.get("error").is_some() {
+        let msg = init_resp
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .unwrap_or("Ошибка initialize codex app-server");
+        return Err(SetupError::Failed(msg.to_string()));
     }
-    match read_response_for_id(SERVER, lines, stdin, 1, cancel_rx).await {
-        Ok(resp) if resp.get("error").is_some() => {
-            let msg = resp
-                .pointer("/error/message")
-                .and_then(Value::as_str)
-                .unwrap_or("Ошибка initialize codex app-server");
-            let _ = child.kill().await;
-            let _ = tx.send(BackendEvent::Error(msg.to_string()));
-            return None;
-        }
-        Err(e) => {
-            let _ = child.kill().await;
-            let _ = tx.send(BackendEvent::Error(e));
-            return None;
-        }
-        Ok(_) => {}
+    if let Some(ref mut stdin) = proc.stdin {
+        write_rpc_best_effort(
+            stdin,
+            &json!({ "jsonrpc": "2.0", "method": "initialized" }),
+            RPC_WRITE_TIMEOUT,
+        )
+        .await;
     }
-    let _ = write_rpc(
-        SERVER,
-        stdin,
-        &json!({ "jsonrpc": "2.0", "method": "initialized" }),
-    )
-    .await;
 
     // 2. thread/resume -> fallback thread/start
     let (approval_policy, sandbox) = codex_safety_params(opts.safety);
@@ -79,31 +98,19 @@ pub(super) async fn start_prompt(
             if let Some(ref m) = model_opt {
                 params["model"] = json!(m);
             }
-            if let Err(e) = write_rpc(
-                SERVER,
-                stdin,
+            send_step(
+                proc,
                 &json!({ "jsonrpc": "2.0", "id": req_id, "method": "thread/resume", "params": params }),
+                cancel_rx,
             )
-            .await
-            {
-                let _ = child.kill().await;
-                let _ = tx.send(BackendEvent::Error(e));
-                return None;
-            }
-            match read_response_for_id(SERVER, lines, stdin, req_id, cancel_rx).await {
-                Ok(resp) if resp.get("error").is_none() => {
-                    thread_id = resp
-                        .pointer("/result/thread/id")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                        .or_else(|| Some(trimmed_sid.to_string()));
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    let _ = child.kill().await;
-                    let _ = tx.send(BackendEvent::Error(e));
-                    return None;
-                }
+            .await?;
+            let resp = read_step(proc, req_id, cancel_rx).await?;
+            if resp.get("error").is_none() {
+                thread_id = resp
+                    .pointer("/result/thread/id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| Some(trimmed_sid.to_string()));
             }
         }
     }
@@ -119,45 +126,30 @@ pub(super) async fn start_prompt(
         if let Some(ref m) = model_opt {
             params["model"] = json!(m);
         }
-        if let Err(e) = write_rpc(
-            SERVER,
-            stdin,
+        send_step(
+            proc,
             &json!({ "jsonrpc": "2.0", "id": req_id, "method": "thread/start", "params": params }),
+            cancel_rx,
         )
-        .await
-        {
-            let _ = tx.send(BackendEvent::Error(e));
-            return None;
+        .await?;
+        let resp = read_step(proc, req_id, cancel_rx).await?;
+        if resp.get("error").is_some() {
+            let msg = resp
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .unwrap_or("Ошибка запуска thread/start");
+            return Err(SetupError::Failed(msg.to_string()));
         }
-        match read_response_for_id(SERVER, lines, stdin, req_id, cancel_rx).await {
-            Ok(resp) if resp.get("error").is_some() => {
-                let msg = resp
-                    .pointer("/error/message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Ошибка запуска thread/start");
-                let _ = child.kill().await;
-                let _ = tx.send(BackendEvent::Error(msg.to_string()));
-                return None;
-            }
-            Ok(resp) => {
-                thread_id = resp
-                    .pointer("/result/thread/id")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-            }
-            Err(e) => {
-                let _ = child.kill().await;
-                let _ = tx.send(BackendEvent::Error(e));
-                return None;
-            }
-        }
+        thread_id = resp
+            .pointer("/result/thread/id")
+            .and_then(Value::as_str)
+            .map(str::to_string);
     }
 
     let Some(tid) = thread_id else {
-        let _ = tx.send(BackendEvent::Error(
+        return Err(SetupError::Failed(
             "codex app-server не вернул threadId".into(),
         ));
-        return None;
     };
     let _ = tx.send(BackendEvent::SessionId(AgentKind::Gpt, tid.clone()));
 
@@ -177,16 +169,12 @@ pub(super) async fn start_prompt(
         turn_params["effort"] = json!(opts.effort);
     }
 
-    if let Err(e) = write_rpc(
-        SERVER,
-        stdin,
+    send_step(
+        proc,
         &json!({ "jsonrpc": "2.0", "id": turn_req_id, "method": "turn/start", "params": turn_params }),
+        cancel_rx,
     )
-    .await
-    {
-        let _ = tx.send(BackendEvent::Error(e));
-        return None;
-    }
+    .await?;
     let _ = tx.send(BackendEvent::PromptSent);
-    Some((tid, turn_req_id, next_id))
+    Ok((tid, turn_req_id, next_id))
 }

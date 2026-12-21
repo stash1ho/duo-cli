@@ -147,6 +147,7 @@ impl App {
         if let Some(tx) = self.agent.cancel_tx.take() {
             let _ = tx.send(true);
         }
+        self.agent.move_active_to_draining();
         self.modals.cancel_overlays();
         self.agent.busy_label = None;
         self.agent.streaming_msg_idx = None;

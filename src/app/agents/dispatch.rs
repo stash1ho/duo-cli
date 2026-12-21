@@ -236,14 +236,15 @@ impl App {
             images,
             agy_orch_planner,
         };
-        tokio::spawn(run_agent_turn(agent, opts, btx, cancel_rx, steer_rx));
+        let runner_handle = tokio::spawn(run_agent_turn(agent, opts, btx, cancel_rx, steer_rx));
 
         let app_tx = self.tx.clone();
-        tokio::spawn(async move {
+        let forwarder_handle = tokio::spawn(async move {
             while let Some(ev) = brx.recv().await {
                 let _ = app_tx.send(AppEvent::SingleBackend(turn_id, agent, ev));
             }
         });
+        self.agent.set_active_tasks(runner_handle, forwarder_handle);
     }
 
     fn start_orchestration(&mut self, user_task: String, images: Vec<String>) {
@@ -283,13 +284,14 @@ impl App {
             handoff_context,
             images,
         };
-        tokio::spawn(run_orchestration(req, otx, cancel_rx));
+        let runner_handle = tokio::spawn(run_orchestration(req, otx, cancel_rx));
 
         let app_tx = self.tx.clone();
-        tokio::spawn(async move {
+        let forwarder_handle = tokio::spawn(async move {
             while let Some(ev) = orx.recv().await {
                 let _ = app_tx.send(AppEvent::Orch(turn_id, ev));
             }
         });
+        self.agent.set_active_tasks(runner_handle, forwarder_handle);
     }
 }

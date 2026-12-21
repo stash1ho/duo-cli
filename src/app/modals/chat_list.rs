@@ -213,7 +213,7 @@ impl App {
         let flush_handle = self.history.flush_handle();
         let paths = self.history.paths().clone();
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
-            rt.spawn(async move {
+            let handle = rt.spawn(async move {
                 let flush_res = flush_handle.flush().await;
                 let loaded = list_all_chats_in(&paths, &agy_bin).await;
                 let _ = tx.send(AppEvent::ChatsLoaded(loaded.items));
@@ -224,6 +224,7 @@ impl App {
                     let _ = tx.send(AppEvent::SaveError(warning));
                 }
             });
+            self.track_bg_task(handle);
         }
     }
 }

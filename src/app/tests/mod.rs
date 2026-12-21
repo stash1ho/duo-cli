@@ -4,4 +4,6 @@ mod input;
 mod modals;
 mod navigation;
 mod persistence;
+#[cfg(unix)]
+mod process_lifecycle;
 mod states;

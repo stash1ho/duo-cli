@@ -112,8 +112,34 @@ impl App {
         }
 
         self.cancel_active();
+        self.shutdown_active_tasks().await;
         let shutdown_res = self.shutdown_persistence().await;
         combine_exit_errors(runtime_err, shutdown_res)
+    }
+
+    pub(in crate::app) async fn shutdown_active_tasks(&mut self) {
+        self.agent.move_active_to_draining();
+        let mut draining = std::mem::take(&mut self.agent.draining_tasks);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        for mut handle in draining.drain(..) {
+            if !handle.is_finished() {
+                if tokio::time::timeout_at(deadline, &mut handle)
+                    .await
+                    .is_err()
+                {
+                    handle.abort();
+                    let _ = handle.await;
+                }
+            } else {
+                let _ = handle.await;
+            }
+        }
+        for handle in self.bg_tasks.drain(..) {
+            if !handle.is_finished() {
+                handle.abort();
+            }
+            let _ = handle.await;
+        }
     }
 
     pub(in crate::app) async fn shutdown_persistence(&mut self) -> Result<(), Vec<String>> {
@@ -141,16 +167,17 @@ impl App {
         }
     }
 
-    pub(super) fn spawn_quota_refresh(&self) {
+    pub(super) fn spawn_quota_refresh(&mut self) {
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return;
         };
         let tx = self.tx.clone();
-        handle.spawn(async move {
+        let task = handle.spawn(async move {
             if let Ok(snap) = tokio::task::spawn_blocking(load_disk_quotas).await {
                 let _ = tx.send(AppEvent::QuotasLoaded(Box::new(snap)));
             }
         });
+        self.track_bg_task(task);
     }
 
     pub(super) fn spawn_save_thread(&mut self) {
@@ -168,13 +195,14 @@ impl App {
         }
     }
 
-    pub(super) fn spawn_agy_usage_fetch(&self) {
+    pub(super) fn spawn_agy_usage_fetch(&mut self) {
         let agy_bin = self.config.agy_bin.clone();
         let tx = self.tx.clone();
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             if let Some(snap) = fetch_agy_usage(&agy_bin).await {
                 let _ = tx.send(AppEvent::AgyUsageLoaded(snap));
             }
         });
+        self.track_bg_task(task);
     }
 }

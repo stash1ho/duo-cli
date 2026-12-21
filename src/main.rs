@@ -15,8 +15,8 @@ use app::{App, AppEvent};
 use config::AppConfig;
 use platform::{enter_terminal, restore_terminal};
 use std::env;
-use std::io;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use theme::Theme;
 use tokio::sync::mpsc;
 use types::ChatMode;
@@ -107,10 +107,10 @@ OPTIONS:\n  --dir <PATH>               Working directory for agents (default: cu
 }
 
 #[tokio::main]
-async fn main() -> io::Result<()> {
+async fn main() -> ExitCode {
     let cli = match parse_args() {
         Ok(c) => c,
-        Err(code) => std::process::exit(code),
+        Err(code) => return ExitCode::from(code as u8),
     };
 
     let workspace_raw = cli
@@ -133,7 +133,13 @@ async fn main() -> io::Result<()> {
         orig_hook(info);
     }));
 
-    let mut terminal = enter_terminal()?;
+    let mut terminal = match enter_terminal() {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("duo: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let (tx, rx) = mpsc::unbounded_channel::<AppEvent>();
     let mut app = App::new(
         config,
@@ -154,9 +160,9 @@ async fn main() -> io::Result<()> {
 
     if let Err(e) = run_res {
         eprintln!("duo: {e}");
-        std::process::exit(1);
+        return ExitCode::FAILURE;
     }
-    Ok(())
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]

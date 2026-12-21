@@ -81,6 +81,7 @@ pub(super) fn make_test_app_with_history(
         should_quit: false,
         tx,
         history,
+        bg_tasks: Vec::new(),
     };
     (app, rx)
 }

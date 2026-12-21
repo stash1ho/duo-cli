@@ -185,13 +185,13 @@ pub(crate) fn maybe_notify_user(summary: &str) {
     if let Ok(rt) = tokio::runtime::Handle::try_current() {
         let body = summary.to_string();
         rt.spawn(async move {
-            let _ = tokio::process::Command::new("notify-send")
-                .args(["duo", &body])
+            let mut cmd = tokio::process::Command::new("notify-send");
+            cmd.args(["duo", &body])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .status()
-                .await;
+                .kill_on_drop(true);
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), cmd.status()).await;
         });
     }
 }

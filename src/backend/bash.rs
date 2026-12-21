@@ -1,9 +1,16 @@
+use crate::backend::shared::process::{
+    configure_process_group, terminate_child_process_group, SIGTERM_GRACE,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
+
+const MAX_BASH_LINE_BYTES: usize = 64 * 1024;
+const BASH_OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Streaming events emitted by a BASH command execution.
 #[derive(Debug, Clone)]
@@ -142,34 +149,77 @@ async fn pump_lossy_lines<R: AsyncRead + Unpin>(reader: R, tx: mpsc::UnboundedSe
     let mut br = BufReader::new(reader);
     let mut buf = Vec::with_capacity(1024);
     loop {
-        buf.clear();
-        match br.read_until(b'\n', &mut buf).await {
-            Ok(0) => break,
-            Ok(_) => {
-                while matches!(buf.last(), Some(b'\n' | b'\r')) {
-                    buf.pop();
+        let available = match br.fill_buf().await {
+            Ok([]) | Err(_) => {
+                if !buf.is_empty() {
+                    while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                        buf.pop();
+                    }
+                    let text = String::from_utf8_lossy(&buf);
+                    let _ = tx.send(BashEvent::Output(strip_ansi(&text)));
+                    buf.clear();
                 }
+                break;
+            }
+            Ok(bytes) => bytes,
+        };
+
+        let remaining = MAX_BASH_LINE_BYTES.saturating_sub(buf.len());
+        let scan_len = available.len().min(remaining);
+        if let Some(pos) = available[..scan_len].iter().position(|&b| b == b'\n') {
+            buf.extend_from_slice(&available[..pos]);
+            br.consume(pos + 1);
+            while matches!(buf.last(), Some(b'\r')) {
+                buf.pop();
+            }
+            let text = String::from_utf8_lossy(&buf);
+            let _ = tx.send(BashEvent::Output(strip_ansi(&text)));
+            buf.clear();
+        } else {
+            buf.extend_from_slice(&available[..scan_len]);
+            br.consume(scan_len);
+            if buf.len() >= MAX_BASH_LINE_BYTES {
                 let text = String::from_utf8_lossy(&buf);
                 let _ = tx.send(BashEvent::Output(strip_ansi(&text)));
+                buf.clear();
             }
-            Err(_) => break,
         }
     }
 }
 
-async fn kill_process_group(child: &tokio::process::Child) {
-    #[cfg(unix)]
-    if let Some(pid) = child.id() {
-        let mut cmd = Command::new("kill");
-        cmd.args(["-9", &format!("-{pid}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        let _ = tokio::time::timeout(std::time::Duration::from_millis(500), cmd.status()).await;
+async fn drain_reader_task(
+    mut task: tokio::task::JoinHandle<()>,
+    cancel_rx: &mut watch::Receiver<bool>,
+    deadline: tokio::time::Instant,
+) {
+    let mut cancel_open = true;
+    loop {
+        if *cancel_rx.borrow() {
+            task.abort();
+            let _ = task.await;
+            return;
+        }
+        tokio::select! {
+            changed = cancel_rx.changed(), if cancel_open => {
+                if changed.is_err() {
+                    cancel_open = false;
+                    continue;
+                }
+                if *cancel_rx.borrow() {
+                    task.abort();
+                    let _ = task.await;
+                    return;
+                }
+            }
+            res = tokio::time::timeout_at(deadline, &mut task) => {
+                if res.is_err() {
+                    task.abort();
+                    let _ = task.await;
+                }
+                return;
+            }
+        }
     }
-    #[cfg(not(unix))]
-    let _ = child;
 }
 
 /// Execute `command` via configured shell (default `bash -lc`) in its own process group, supporting non-UTF8 output and `Esc` cancel.
@@ -213,11 +263,7 @@ pub async fn run_bash_command(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        std_cmd.process_group(0);
-    }
+    configure_process_group(&mut std_cmd);
 
     let mut cmd = Command::from(std_cmd);
     cmd.kill_on_drop(true);
@@ -229,6 +275,7 @@ pub async fn run_bash_command(
             return;
         }
     };
+    let pgid = child.id();
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -247,27 +294,33 @@ pub async fn run_bash_command(
         }
     });
 
+    let mut cancel_open = true;
+    let mut reaped = false;
     let status = loop {
         tokio::select! {
-            changed = cancel_rx.changed() => {
-                if changed.is_ok() && *cancel_rx.borrow() {
-                    kill_process_group(&child).await;
-                    let _ = child.kill().await;
+            changed = cancel_rx.changed(), if cancel_open => {
+                if changed.is_err() {
+                    cancel_open = false;
+                    continue;
+                }
+                if *cancel_rx.borrow() {
+                    terminate_child_process_group(&mut child, pgid, &mut reaped, SIGTERM_GRACE).await;
                     stdout_task.abort();
                     stderr_task.abort();
+                    let _ = stdout_task.await;
+                    let _ = stderr_task.await;
                     let _ = tx.send(BashEvent::Error("Остановлено пользователем (Esc)".to_string()));
                     return;
-                }
-                if changed.is_err() {
-                    break child.wait().await;
                 }
             }
             res = child.wait() => break res,
         }
     };
 
-    let _ = stdout_task.await;
-    let _ = stderr_task.await;
+    // Bound output draining so a background child inheriting stdout/stderr FDs cannot hang forever.
+    let drain_deadline = tokio::time::Instant::now() + BASH_OUTPUT_DRAIN_TIMEOUT;
+    drain_reader_task(stdout_task, &mut cancel_rx, drain_deadline).await;
+    drain_reader_task(stderr_task, &mut cancel_rx, drain_deadline).await;
 
     match status {
         Ok(st) => {

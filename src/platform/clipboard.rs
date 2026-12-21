@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, Stdio};
+use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 fn local_or_system_binary(name: &str) -> PathBuf {
     if let Some(home) = dirs::home_dir() {
         let local = home.join(".local/bin").join(name);
@@ -14,40 +16,53 @@ fn wl_paste_binary() -> PathBuf {
     local_or_system_binary("wl-paste")
 }
 
-fn pipe_clipboard_cmd(bin: &Path, args: &[&str], data: &[u8]) -> bool {
-    use std::io::Write;
-    let Ok(mut child) = StdCommand::new(bin)
+async fn pipe_clipboard_cmd(bin: &Path, args: &[&str], data: &[u8]) -> bool {
+    // Keep default process group so clipboard-holder child (e.g. xclip) can persist ownership.
+    let Ok(mut child) = tokio::process::Command::new(bin)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        .kill_on_drop(true)
         .spawn()
     else {
         return false;
     };
-    if let Some(mut stdin) = child.stdin.take() {
-        if stdin.write_all(data).is_err() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return false;
+    let res = tokio::time::timeout(Duration::from_secs(3), async {
+        if let Some(mut stdin) = child.stdin.take() {
+            if stdin.write_all(data).await.is_err() || stdin.flush().await.is_err() {
+                return false;
+            }
+            drop(stdin);
+        }
+        child.wait().await.map(|s| s.success()).unwrap_or(false)
+    })
+    .await;
+    match res {
+        Ok(ok) => {
+            if !ok {
+                let _ = child.kill().await;
+            }
+            ok
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            false
         }
     }
-    child.wait().map(|s| s.success()).unwrap_or(false)
 }
 
 pub(crate) async fn write_clipboard_text(text: &str) {
     let data = text.as_bytes().to_vec();
-    let _ = tokio::task::spawn_blocking(move || {
-        let wl_copy = local_or_system_binary("wl-copy");
-        if pipe_clipboard_cmd(&wl_copy, &[], &data) {
-            return;
-        }
-        let _ = pipe_clipboard_cmd(
-            Path::new("xclip"),
-            &["-selection", "clipboard", "-in"],
-            &data,
-        );
-    })
+    let wl_copy = local_or_system_binary("wl-copy");
+    if pipe_clipboard_cmd(&wl_copy, &[], &data).await {
+        return;
+    }
+    let _ = pipe_clipboard_cmd(
+        Path::new("xclip"),
+        &["-selection", "clipboard", "-in"],
+        &data,
+    )
     .await;
 }
 

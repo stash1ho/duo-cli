@@ -1,13 +1,12 @@
-use super::SERVER;
 use crate::backend::codex::parsing::{
     format_user_input_rpc_response, parse_codex_user_input_questions,
 };
-use crate::backend::shared::rpc::{request_ui_response, RpcUiCtx};
+use crate::backend::shared::process::RpcProcess;
+use crate::backend::shared::rpc::request_ui_response;
 use crate::types::{
     truncate_chars, AgentKind, BackendEvent, PermissionOption, PermissionRequest, QuestionRequest,
 };
 use serde_json::{json, Value};
-use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, watch};
 
 pub(super) async fn server_response(
@@ -16,8 +15,7 @@ pub(super) async fn server_response(
     method: &str,
     tx: &mpsc::UnboundedSender<BackendEvent>,
     cancel_rx: &mut watch::Receiver<bool>,
-    stdin: &mut ChildStdin,
-    child: &mut tokio::process::Child,
+    proc: &mut RpcProcess,
 ) -> Option<Value> {
     let params = v.get("params").unwrap_or(&Value::Null);
     let rpc_resp = match method {
@@ -42,8 +40,7 @@ pub(super) async fn server_response(
                 allow: "Разрешить",
                 session: "Разрешить на сессию",
             };
-            let chosen =
-                await_permission_from_ui(tx, cancel_rx, stdin, &req_id, child, approval).await?;
+            let chosen = await_permission_from_ui(tx, cancel_rx, &req_id, proc, approval).await?;
             json!({"jsonrpc":"2.0","id":req_id,"result":{"decision":chosen}})
         }
         "item/fileChange/requestApproval" | "applyPatchApproval" => {
@@ -57,8 +54,7 @@ pub(super) async fn server_response(
                 allow: "Принять правки",
                 session: "Принять на сессию",
             };
-            let chosen =
-                await_permission_from_ui(tx, cancel_rx, stdin, &req_id, child, approval).await?;
+            let chosen = await_permission_from_ui(tx, cancel_rx, &req_id, proc, approval).await?;
             json!({"jsonrpc":"2.0","id":req_id,"result":{"decision":chosen}})
         }
         "item/tool/requestUserInput" => {
@@ -68,23 +64,13 @@ pub(super) async fn server_response(
             } else {
                 let cancel_rpc =
                     json!({ "jsonrpc": "2.0", "id": req_id, "result": { "answers": {} } });
-                let answers = request_ui_response(
-                    RpcUiCtx {
-                        server: SERVER,
-                        tx,
-                        cancel_rx,
-                        stdin,
-                        child,
-                    },
-                    cancel_rpc,
-                    |resp_tx| {
-                        BackendEvent::RequestQuestion(QuestionRequest {
-                            agent: AgentKind::Gpt,
-                            questions,
-                            responder: Some(resp_tx),
-                        })
-                    },
-                )
+                let answers = request_ui_response(proc, tx, cancel_rx, cancel_rpc, |resp_tx| {
+                    BackendEvent::RequestQuestion(QuestionRequest {
+                        agent: AgentKind::Gpt,
+                        questions,
+                        responder: Some(resp_tx),
+                    })
+                })
                 .await?;
                 json!({
                     "jsonrpc": "2.0",
@@ -113,9 +99,8 @@ struct Approval {
 async fn await_permission_from_ui(
     tx: &mpsc::UnboundedSender<BackendEvent>,
     cancel_rx: &mut watch::Receiver<bool>,
-    stdin: &mut ChildStdin,
     req_id: &Value,
-    child: &mut tokio::process::Child,
+    proc: &mut RpcProcess,
     approval: Approval,
 ) -> Option<String> {
     let Approval {
@@ -148,25 +133,15 @@ async fn await_permission_from_ui(
     ];
 
     let cancel_rpc = json!({ "jsonrpc": "2.0", "id": req_id, "result": { "decision": "cancel" } });
-    let chosen = request_ui_response(
-        RpcUiCtx {
-            server: SERVER,
-            tx,
-            cancel_rx,
-            stdin,
-            child,
-        },
-        cancel_rpc,
-        |responder| {
-            BackendEvent::RequestPermission(PermissionRequest {
-                agent: AgentKind::Gpt,
-                title: title.to_string(),
-                detail,
-                options,
-                responder,
-            })
-        },
-    )
+    let chosen = request_ui_response(proc, tx, cancel_rx, cancel_rpc, |responder| {
+        BackendEvent::RequestPermission(PermissionRequest {
+            agent: AgentKind::Gpt,
+            title: title.to_string(),
+            detail,
+            options,
+            responder,
+        })
+    })
     .await?;
 
     Some(chosen.unwrap_or_else(|| "decline".to_string()))
