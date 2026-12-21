@@ -1,9 +1,9 @@
 use crate::theme::{Theme, ThemePreset};
 use crate::types::truncate_chars;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -277,20 +277,11 @@ impl ThemePickerState {
 }
 
 pub fn render_theme_picker_modal(f: &mut Frame, state: &ThemePickerState, theme: &Theme) {
-    let area = centered_rect(82, 74, f.area());
+    let area = crate::ui::chrome::modal_rect(f.area(), 82, 74, 52, 16, 112, 30);
     f.render_widget(Clear, area);
 
-    let btype = if theme.rounded_borders {
-        BorderType::Rounded
-    } else {
-        BorderType::Plain
-    };
-    let block = Block::default()
-        .title(format!(" Тема и интерфейс · [{}] ", theme.name))
-        .borders(Borders::ALL)
-        .border_type(btype)
-        .border_style(Style::default().fg(theme.c(&theme.accent)))
-        .style(Style::default().bg(theme.c(&theme.surface)));
+    let block =
+        crate::ui::chrome::modal_block(format!("Тема и интерфейс · [{}]", theme.name), theme);
 
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -308,31 +299,15 @@ pub fn render_theme_picker_modal(f: &mut Frame, state: &ThemePickerState, theme:
         .split(inner);
 
     let tabs = [
-        (ThemePickerTab::Presets, "1. Пресеты"),
-        (ThemePickerTab::Colors, "2. Цвета"),
-        (ThemePickerTab::Markdown, "3. Блоки MD"),
-        (ThemePickerTab::Layout, "4. Интерфейс"),
+        (state.active_tab == ThemePickerTab::Presets, "1 Пресеты"),
+        (state.active_tab == ThemePickerTab::Colors, "2 Цвета"),
+        (state.active_tab == ThemePickerTab::Markdown, "3 Блоки MD"),
+        (state.active_tab == ThemePickerTab::Layout, "4 Интерфейс"),
     ];
-    let mut tab_spans = vec![Span::raw(" ")];
-    for (tab, label) in tabs {
-        let active = tab == state.active_tab;
-        let st = if active {
-            Style::default()
-                .fg(theme.c(&theme.accent))
-                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
-        } else {
-            Style::default().fg(theme.c(&theme.muted))
-        };
-        tab_spans.push(Span::styled(label, st));
-        tab_spans.push(Span::raw("   "));
-    }
     f.render_widget(
         Paragraph::new(vec![
-            Line::from(tab_spans),
-            Line::from(Span::styled(
-                "─".repeat(chunks[0].width as usize),
-                Style::default().fg(theme.c(&theme.border)),
-            )),
+            crate::ui::chrome::tab_strip(&tabs, chunks[0].width, theme),
+            crate::ui::chrome::hairline(chunks[0].width, theme),
         ]),
         chunks[0],
     );
@@ -510,16 +485,6 @@ fn render_kv_rows(items: &[(&str, &str)], selected: usize, theme: &Theme) -> Vec
             ])
         })
         .collect()
-}
-
-fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
-    let min_h = 14u16.min(r.height);
-    let min_w = 50u16.min(r.width);
-    let target_h = (r.height * percent_y / 100).max(min_h);
-    let target_w = (r.width * percent_x / 100).max(min_w);
-    let y = r.y + r.height.saturating_sub(target_h) / 2;
-    let x = r.x + r.width.saturating_sub(target_w) / 2;
-    Rect::new(x, y, target_w, target_h)
 }
 
 #[cfg(test)]

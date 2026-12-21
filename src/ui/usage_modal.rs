@@ -1,11 +1,10 @@
 use crate::theme::Theme;
 use crate::types::{truncate_chars, QuotaInfo};
-use crate::ui::chat_list::centered_rect;
 use crate::ui::status::format_tokens;
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
 /// Format remaining reset duration concisely (e.g. `2h14m` or `3d`).
@@ -100,25 +99,10 @@ pub fn render_usage_modal(
     state: &UsageModalState,
     theme: &Theme,
 ) {
-    let area = centered_rect(76, 76, f.area());
+    let area = crate::ui::chrome::modal_rect(f.area(), 76, 76, 48, 14, 96, 26);
     f.render_widget(Clear, area);
 
-    let border_type = if theme.rounded_borders {
-        BorderType::Rounded
-    } else {
-        BorderType::Plain
-    };
-
-    let outer = Block::default()
-        .title(" Лимиты подписок (/usage) ")
-        .borders(Borders::ALL)
-        .border_type(border_type)
-        .border_style(Style::default().fg(theme.c(&theme.border_active)))
-        .style(
-            Style::default()
-                .bg(theme.c(&theme.surface))
-                .fg(theme.c(&theme.text)),
-        );
+    let outer = crate::ui::chrome::modal_block("Лимиты подписок (/usage)".to_string(), theme);
 
     let inner = outer.inner(area);
     f.render_widget(outer, area);

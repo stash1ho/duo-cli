@@ -7,6 +7,7 @@ use crate::complete::CompletionState;
 use crate::orchestrator::PlanDecision;
 use crate::types::{AgentKind, PermissionRequest, QuestionRequest};
 use crate::ui::chat_list::ChatListState;
+use crate::ui::command_palette::CommandPaletteState;
 use crate::ui::diff_modal::DiffModalState;
 use crate::ui::keys_modal::KeysModalState;
 use crate::ui::model_picker::ModelPickerState;
@@ -53,6 +54,7 @@ fn empty_modals() -> ModalState {
         diff_modal: DiffModalState::default(),
         diff_req_id: 0,
         keys_modal: KeysModalState::default(),
+        command_palette: CommandPaletteState::default(),
     }
 }
 
@@ -369,6 +371,9 @@ fn resize_event_and_mouse_scroll_click_drag_behavior() {
     app.modals.diff_modal.open = false;
 
     app.modals.keys_modal.open = true;
+    app.modals
+        .keys_modal
+        .set_tab(crate::ui::keys_modal::KeysTab::Commands);
     app.modals.keys_modal.scroll = 999;
     app.handle_term_event(scroll_ev(MouseEventKind::ScrollDown));
     assert!(app.modals.keys_modal.scroll < 999);

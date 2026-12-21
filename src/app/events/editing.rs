@@ -4,73 +4,12 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 impl App {
     pub(super) fn control_key(&mut self, key: KeyEvent) -> bool {
-        let is_press = key.kind == KeyEventKind::Press;
-        // Global workspace shortcuts + Readline editing (EN + RU layouts)
+        // Readline editing & scroll shortcuts (EN + RU layouts)
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
                 KeyCode::Char(c) => {
                     let lc = c.to_lowercase().next().unwrap_or(c);
                     match lc {
-                        'h' | 'р' | 'r' | 'к' if is_press => {
-                            self.open_chat_list();
-                            return true;
-                        }
-                        'p' | 'з' | 'm' | 'ь' if is_press => {
-                            self.open_model_picker();
-                            return true;
-                        }
-                        'o' | 'щ' if is_press => {
-                            self.orch_dir = self.orch_dir.toggle();
-                            self.set_notice(format!("Направление: {}", self.orch_dir.label()));
-                            return true;
-                        }
-                        's' | 'ы' if is_press => {
-                            self.safety = self.safety.next();
-                            self.set_notice(format!("Защита: {}", self.safety.label()));
-                            return true;
-                        }
-                        'n' | 'т' if is_press => {
-                            self.new_chat();
-                            return true;
-                        }
-                        'v' | 'м' if is_press => {
-                            self.paste_from_clipboard();
-                            return true;
-                        }
-                        'y' | 'н' if is_press => {
-                            self.copy_last_reply_to_clipboard();
-                            return true;
-                        }
-                        't' | 'е' if is_press => {
-                            self.show_tool_details = !self.show_tool_details;
-                            self.set_notice(if self.show_tool_details {
-                                "Показаны все шаги инструментов"
-                            } else {
-                                "Шаги инструментов свёрнуты"
-                            });
-                            return true;
-                        }
-                        'g' | 'п' if is_press => {
-                            self.tasks_expanded = !self.tasks_expanded;
-                            self.set_notice(if self.tasks_expanded {
-                                "Панель шагов развёрнута"
-                            } else {
-                                "Панель шагов свёрнута"
-                            });
-                            return true;
-                        }
-                        'x' | 'ч' if is_press => {
-                            if let Some(txt) = self.extract_input_selection() {
-                                self.copy_text_to_clipboard(txt, "Выделенный текст вырезан");
-                                self.delete_input_selection();
-                                return true;
-                            }
-                            if !self.input.pending_images.is_empty() {
-                                self.clear_pending_images();
-                                self.set_notice("Вложения очищены");
-                            }
-                            return true;
-                        }
                         'a' | 'ф' => {
                             self.selection.input_anchor = None;
                             self.input.cursor_col = 0;
@@ -89,25 +28,13 @@ impl App {
                             self.move_left();
                             return true;
                         }
-                        'f' | 'а' => {
-                            if self.config.keymap_profile == KeymapProfile::Readline {
-                                self.selection.input_anchor = None;
-                                self.move_right();
-                            } else if is_press {
-                                self.open_search(None);
-                            }
+                        'f' | 'а' if self.config.keymap_profile == KeymapProfile::Readline => {
+                            self.selection.input_anchor = None;
+                            self.move_right();
                             return true;
                         }
-                        'd' | 'в' => {
-                            if self.config.keymap_profile == KeymapProfile::Readline {
-                                self.delete_char();
-                            } else if is_press {
-                                self.open_diff_modal();
-                            }
-                            return true;
-                        }
-                        '/' | '_' if is_press => {
-                            self.open_search(None);
+                        'd' | 'в' if self.config.keymap_profile == KeymapProfile::Readline => {
+                            self.delete_char();
                             return true;
                         }
                         'w' | 'ц' => {

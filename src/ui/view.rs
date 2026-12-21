@@ -1,3 +1,5 @@
+use crate::actions::ActionContextSnapshot;
+use crate::actions::ActionId;
 use crate::complete::CompletionState;
 use crate::config::AppConfig;
 pub(crate) use crate::platform::{Osc8Cell, Osc8Run};
@@ -7,6 +9,7 @@ use crate::types::{
     SafetyMode, TaskStep,
 };
 use crate::ui::chat_list::ChatListState;
+use crate::ui::command_palette::CommandPaletteState;
 use crate::ui::diff_modal::DiffModalState;
 use crate::ui::keys_modal::KeysModalState;
 use crate::ui::markdown::SelectableRow;
@@ -15,6 +18,7 @@ use crate::ui::settings_modal::SettingsModalState;
 use crate::ui::theme_picker::ThemePickerState;
 use crate::ui::usage_modal::UsageModalState;
 use ratatui::layout::Rect;
+use std::collections::VecDeque;
 
 #[derive(Debug, Clone)]
 pub struct ScreenLink {
@@ -134,6 +138,10 @@ pub struct UiView<'a> {
     pub settings_modal: &'a SettingsModalState,
     pub diff_modal: &'a DiffModalState,
     pub keys_modal: &'a KeysModalState,
+    pub command_palette: &'a CommandPaletteState,
+    pub recent_actions: &'a VecDeque<ActionId>,
+    pub action_ctx: ActionContextSnapshot,
+    pub compact_ui: bool,
     pub search: Option<ChatSearchView<'a>>,
     pub project_config_active: bool,
     pub completion: &'a CompletionState,
@@ -155,6 +163,7 @@ impl UiView<'_> {
             || self.settings_modal.open
             || self.diff_modal.open
             || self.keys_modal.open
+            || self.command_palette.open
     }
 
     pub fn any_overlay_open(&self) -> bool {

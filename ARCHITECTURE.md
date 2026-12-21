@@ -11,6 +11,7 @@ flowchart TD
     main --> sanitize
     main --> types
     app --> ui
+    app --> actions
     app --> platform
     app --> store
     app --> orchestrator
@@ -32,10 +33,12 @@ flowchart TD
     backend --> store
     backend --> sanitize
     backend --> types
+    actions --> config
     config --> store
     config --> platform
     config --> types
     theme --> platform
+    ui --> actions
     ui --> config
     ui --> markdown
     ui --> complete
@@ -59,16 +62,18 @@ flowchart TD
 | --- | --- |
 | `main.rs`, `platform/` | CLI, запуск Tokio (`ExitCode` для штатного drop runtime), вход и выход из TUI, файловые примитивы (`platform/fs.rs`: `ensure_private_dir`, `write_private_file_atomic`, `write_private_file_new`, `write_public_file_atomic`), ограниченный запуск внешних команд (`platform/proc.rs`: таймауты, лимиты stdout, изоляция PGID, ограниченное ожидание завершения и отсоединение reader thread при внешнем удержании stdout в `run_command_bounded_sync`), буфер обмена (`platform/clipboard.rs`: `ClipboardReadResult`, лимиты `16 MiB` / `2 MiB`), открытие ссылок, OSC 8 |
 | `app/state.rs`, `runtime.rs`, `render.rs` | Состояние (`TrackedThread` с `rev` при `DerefMut`/`replace`), цикл событий (batch-дренирование до 256 `AppEvent` за кадр), подготовка `UiView` (с `thread_rev`) и приём геометрии кадра |
-| `app/events/`, `app/modals/` | Маршрутизация клавиш, мыши и фоновых событий, реакции открытых окон (`modals/diff.rs`: асинхронный `git diff` через `AppEvent::DiffLoaded` с `diff_req_id`) |
+| `app/events/`, `app/modals/` | Маршрутизация клавиш, мыши и фоновых событий, реакции открытых окон (`modals/palette.rs`: палитра команд; `modals/keys.rs`: редактор клавиш; `modals/diff.rs`: асинхронный `git diff` через `AppEvent::DiffLoaded` с `diff_req_id`) |
 | `app/input/`, `app/commands/`, `complete.rs` | Редактор, история, вложения (`app/input/clipboard.rs`: `ClipboardPasteContext` с `req_id`, `thread_id`, `input_epoch`, очистка неотправленных черновиков вложений), автодополнение, slash-команды и Bash |
 | `app/agents/`, `app/chat/` | Запуск и отмена ходов, очередь, инструменты, чаты, поиск и прокрутка |
 | `ui/layout.rs`, `ui/view.rs`, `ui/input/` | Геометрия, контракт кадра, ввод и преобразования координат |
+| `ui/{chrome,header,welcome,hints,command_palette}.rs` | Общие примитивы модальных окон (`chrome.rs`), верхняя контекстная шапка (`header.rs`), экран приветствия (`welcome.rs`), строка контекстных подсказок (`hints.rs`) и палитра команд (`command_palette.rs`) |
 | `ui/chat_feed/`, `ui/markdown/`, `ui/cache.rs` | Строки сообщений (O(1) fast-skip в `FeedRenderCache::sync`), Markdown (fast-path без аллокаций и O(1) слияние спанов), переносы, видимая область (`diff_modal` строит только видимое окно) и кеш |
 | `backend/mod.rs`, `backend/bash.rs` | Общий вход для агентов, сборка handoff, отдельный запуск shell |
 | `backend/agy/`, `backend/codex/`, `backend/shared/{process,rpc}.rs` | Протоколы, настройка сессии, поток, разрешения; общий `RpcProcess` (группа процессов Unix, `SignalOutcome`, `kill -<SIG> -- -<pgid>` с `LC_ALL=C`, удержание лидера без reaping до завершения `SIGTERM → grace → SIGKILL`, ожидание stdout EOF в `cancel_and_shutdown`, ограниченный `16 KiB` head+tail сбор stderr с непрерывным drain, `reaped`-guard), cancel-aware запись RPC с таймаутами, таймаут шагов инициализации и ожидание ответа UI |
 | `orchestrator/` | Разбор делегации, роли, выполнение фаз и цикл ревью |
 | `store/`, `config/`, `theme.rs` | Координатор сохранения истории (`store/coordinator/{mod,commands,coalesce,worker,recovery,reconcile}.rs`: `CoalescedSender`/`CoalescedReceiver`, `Arc<DuoThread>` с zero-clone записью без override, `StorePaths::attachments_dir` и безопасная очистка unreferenced управляемых вложений `img_*.png` при удалении Duo-чата), потоки, метаданные (`ChatMetaLoadError`), модели, пути, настройки и тема |
 | `types.rs`, `quota.rs`, `sanitize/` | Общие типы, квоты (ограниченный `agy usage --json`), очистка собранного текста (`Cow` + байтовый диспетчер триггеров) и маскирование секретов (`sanitize/secrets.rs`: `redact_diagnostic` только на диагностических каналах) |
+| `actions.rs` | Единый реестр действий (`ActionId`, `ActionSpec`, профили `Standard`/`Readline`/`VimLite`, EN/RU нечёткий поиск и проверка конфликтов), общий для `app` и `ui` |
 | `perf_bench.rs` (`#[cfg(test)]`, `#[ignore]`) | Повторяемые синтетические release-бенчмарки (категории A–F, без пороговых assertion в обычном CI) |
 
 ## Сообщение и ответ
@@ -87,7 +92,7 @@ flowchart TD
 
 ## Данные и инварианты
 
-- В каталоге конфигурации ОС используются `duo/config.toml` и `duo/theme.toml`. Проектные переопределения ищутся в `.duo.toml` от рабочего каталога вверх.
+- В каталоге конфигурации ОС используются `duo/config.toml` (включая `keymap_profile`, `custom_keybinds` и `compact_ui` с `#[serde(default)]`) и `duo/theme.toml`. Проектные переопределения ищутся в `.duo.toml` от рабочего каталога вверх.
 - В локальном каталоге данных ОС лежат `duo/history.json`, `duo/chat_meta.json`, `duo/threads/<id>.json` и вложения из буфера обмена `duo/attachments/img_<ms>_<uuid>.png`. Все записи атомарны (`.<name>.<uuid>.tmp` с очисткой при ошибке), приватные каталоги создаются через `ensure_private_dir` (`0700`), приватные файлы и экспорты пишутся с `0600` (`write_private_file_atomic`, `write_private_file_new`), а `.duo.toml` использует `write_public_file_atomic` без изменения прав существующих каталогов. Удаление использует `remove_file_if_exists` (отделяя `NotFound` от остальных ошибок I/O без проверки `Path::exists()`). Операции сериализуются через `store::HistoryStore` (`store/coordinator/`): `commands.rs` (типы команд, `StorePaths` с `StorePaths::attachments_dir`, `FlushMode`, `CoordinatorShared`), `coalesce.rs` (причинное объединение и перенос `agy_id`/`codex_id`), `worker.rs` (фоновый обработчик, скрытие unreferenced внешних сессий и безопасная очистка unreferenced управляемых вложений `img_*.png` при удалении Duo-чата без удаления общих вложений и пользовательских файлов, `FlushMode::{Barrier, Acknowledge}`), `recovery.rs` (`generation` + `io_gate` fencing при отказе воркера, sync/async recovery), `reconcile.rs` (read-your-own-writes для `load_duo_thread` и `reconcile_chat_list`), `mod.rs` (`HistoryStore`, `HistoryFlushHandle`). Ошибки чтения/повреждения `chat_meta.json` (`ChatMetaLoadError`) не перезаписывают исходный файл пустым состоянием и передаются пользователю. `App::run` делегирует цикл в `run_loop` и гарантирует `cancel_active()` + `shutdown_persistence()` при ошибках отрисовки и терминала, сохраняя обе ошибки. Экспорт Markdown отделён от сериализации потоков.
 - Вставка из буфера обмена (`platform/clipboard.rs`) возвращает `ClipboardReadResult::{Image, ImageTooLarge, Text, TextTruncated, Empty}` с лимитами `16 MiB` для изображений и `2 MiB` для текста. `app/input/clipboard.rs` привязывает вставку к `ClipboardPasteContext` (`req_id`, `thread_id`, `input_epoch`), отбрасывает устаревшие результаты и очищает неотправленные черновики вложений. В `platform/proc.rs` (`run_command_bounded_sync`) предусмотрено ограниченное ожидание завершения и отсоединение reader thread при внешнем удержании stdout. В `sanitize/secrets.rs` `redact_diagnostic` применяется только на диагностических каналах (ошибки и `stderr`), не затрагивая сообщения диалога и вывод команд. Подробная модель приватности и хранения приведена в [PRIVACY.md](PRIVACY.md).
 - `store/native/` читает журналы AGY в `~/.gemini/antigravity-cli/brain` и Codex в `~/.codex/sessions`. `merge.rs` учитывает роли, позиции синхронизации и сообщения второго агента. Сохраняйте имена полей и значения по умолчанию Serde.

@@ -13,10 +13,20 @@ impl App {
         match name {
             "/help" => {
                 self.push_system_message(
-                    "Команды: ! (BASH), /bash, /chats (^H), /find (^F / ^/), /export [путь], /fork [название], /diff (^D), /project-config [init|reload], /keys (? / F1), /model (^P / F2), /usage, /img [путь|clear] (^V), /gemini, /gpt, /orch [gemini|gpt], /mode [plan|safe|auto], /send-mode [queue|immediate] (Alt+I), /immediate, /queue, /plan-confirm, /tasks (^G), /settings (F4), /theme [codex|agy|midnight|reload], /new (^N), /clear, /help, /quit (^Q)"
+                    "Команды: /palette (^P / Alt+P), /chats (^R / Alt+H), /find (^F / ^/), /diff (^D / Alt+V), /model (Alt+M / F2), /keys (F1 / ?), /settings (F4), /theme (Alt+T), /usage (Alt+U), /compact (Alt+Z / F8), /tools (^T), /tasks (^G), /mode [plan|safe|auto] (Alt+S), /orch [gemini|gpt] (^O), /gemini, /gpt, /send-mode (Alt+I), /bash (!), /img (^V), /fork, /export, /new (^N), /clear, /project-config, /help, /quit (F10 / ^Q)"
                         .into(),
                 );
             }
+            "/palette" | "/cmd" | "/commands" => self.open_command_palette(),
+            "/tools" => {
+                self.show_tool_details = !self.show_tool_details;
+                self.set_notice(if self.show_tool_details {
+                    "Показаны все шаги инструментов"
+                } else {
+                    "Шаги инструментов свёрнуты"
+                });
+            }
+            "/compact" | "/zen" => self.toggle_compact_ui(),
             "/immediate" | "/steer" => {
                 self.set_busy_send_mode(BusySendMode::SendImmediately);
             }

@@ -47,6 +47,14 @@ impl ChatMode {
             ChatMode::Orch => ChatMode::Gemini,
         }
     }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            ChatMode::Gemini => "Gemini",
+            ChatMode::Gpt => "GPT",
+            ChatMode::Orch => "Orch",
+        }
+    }
 }
 
 /// Direction of orchestration: who plans/reviews and who executes.

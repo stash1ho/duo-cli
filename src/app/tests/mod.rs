@@ -7,3 +7,4 @@ mod persistence;
 #[cfg(unix)]
 mod process_lifecycle;
 mod states;
+mod ux_redesign;

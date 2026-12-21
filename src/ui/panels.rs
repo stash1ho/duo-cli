@@ -144,7 +144,7 @@ pub(super) fn render_tasks_panel(f: &mut Frame, area: Rect, view: &UiView<'_>) {
         for (i, step) in view.tasks.iter().take(max_rows).enumerate() {
             let (glyph, g_col) = match step.status {
                 TaskStatus::Done => ("✓ ", t.c(&t.ok_color)),
-                TaskStatus::InProgress => ("● ", t.c(&t.warn_color)),
+                TaskStatus::InProgress => ("◐ ", t.c(&t.warn_color)),
                 TaskStatus::Pending => ("○ ", t.c(&t.muted)),
                 TaskStatus::Failed => ("✗ ", t.c(&t.err_color)),
                 TaskStatus::Skipped => ("– ", t.c(&t.muted)),
@@ -227,7 +227,7 @@ pub(super) fn render_pinned_thinking_bar(f: &mut Frame, area: Rect, view: &UiVie
         .unwrap_or_default();
 
     let send_part = format!(" · Alt+I: {}", view.config.busy_send_mode.short_label());
-    let suffix = format!(" ({secs}s{tps_part}{send_part} · esc — стоп)");
+    let suffix = format!(" ({secs}s{tps_part}{send_part} · Esc — стоп)");
     let label_budget = (area.width as usize)
         .saturating_sub(3 + suffix.width())
         .max(6);

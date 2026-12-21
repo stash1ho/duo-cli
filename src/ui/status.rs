@@ -43,6 +43,16 @@ fn format_short_workspace(path: &str, max_chars: usize) -> String {
     if count <= max_chars || max_chars < 4 {
         return truncate_chars(&short, max_chars);
     }
+    if let Some(base) = std::path::Path::new(&short)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+    {
+        if base.chars().count() + 2 <= max_chars {
+            return format!("…/{base}");
+        }
+        return truncate_chars(base, max_chars);
+    }
     let tail: String = short
         .chars()
         .skip(count.saturating_sub(max_chars - 2))
@@ -77,7 +87,12 @@ fn fmt_orch_role_badge(model: &str, effort: &str) -> String {
     }
 }
 
-pub(super) fn render_status_bar(f: &mut Frame, area: Rect, view: &UiView<'_>) {
+pub(super) fn render_status_bar(
+    f: &mut Frame,
+    area: Rect,
+    view: &UiView<'_>,
+    header_visible: bool,
+) {
     let t = view.theme;
     let safety_color = match view.safety {
         SafetyMode::Plan => t.c(&t.accent),
@@ -112,9 +127,9 @@ pub(super) fn render_status_bar(f: &mut Frame, area: Rect, view: &UiView<'_>) {
         ("BASH !", t.c(&t.warn_color), "shell".to_string())
     } else {
         match view.mode {
-            ChatMode::Gemini => ("Gemini", t.c(&t.text)),
-            ChatMode::Gpt => ("GPT", t.c(&t.text)),
-            ChatMode::Orch => (view.orch_dir.label(), t.c(&t.text)),
+            ChatMode::Gemini => ("✦ Gemini", t.c(&t.gemini_color)),
+            ChatMode::Gpt => ("◈ GPT", t.c(&t.gpt_color)),
+            ChatMode::Orch => (view.orch_dir.label(), t.c(&t.orch_color)),
         }
         .pipe_model(match view.mode {
             ChatMode::Gemini => agy_label,
@@ -227,11 +242,23 @@ pub(super) fn render_status_bar(f: &mut Frame, area: Rect, view: &UiView<'_>) {
         let min_left = if area.width >= 48 { 16 } else { 8 };
         let notice_budget = (area.width as usize)
             .saturating_sub(base_right_w + min_left + 3)
-            .min(40);
+            .min(48);
         if notice_budget >= 8 {
+            let lower = msg.to_lowercase();
+            let note_color = if lower.contains("ошибка") || lower.contains("недоступно")
+            {
+                t.c(&t.err_color)
+            } else if lower.contains("черновик")
+                || lower.contains("ctrl+c ещё раз")
+                || lower.contains("предупреж")
+            {
+                t.c(&t.warn_color)
+            } else {
+                t.c(&t.accent)
+            };
             right_spans.push(Span::styled(
                 truncate_chars(&msg, notice_budget),
-                Style::default().fg(t.c(&t.muted)),
+                Style::default().fg(note_color),
             ));
             right_spans.push(Span::styled(" · ", Style::default().fg(t.c(&t.muted))));
         }
@@ -264,38 +291,40 @@ pub(super) fn render_status_bar(f: &mut Frame, area: Rect, view: &UiView<'_>) {
         ));
     }
 
-    let ws_short = format_short_workspace(&view.thread.workspace, 22);
-    let ws_tok = format!(" · {ws_short}");
-    if used_mode + ws_tok.width() <= left_budget {
-        used_mode += ws_tok.width();
-        mode_spans.push(Span::styled(" · ", Style::default().fg(t.c(&t.muted))));
-        mode_spans.push(Span::styled(ws_short, Style::default().fg(t.c(&t.muted))));
-    }
-    if view.project_config_active {
-        let proj_tok = " · .duo.toml";
-        if used_mode + proj_tok.width() <= left_budget {
-            used_mode += proj_tok.width();
+    if !header_visible {
+        let ws_short = format_short_workspace(&view.thread.workspace, 22);
+        let ws_tok = format!(" · {ws_short}");
+        if used_mode + ws_tok.width() <= left_budget {
+            used_mode += ws_tok.width();
+            mode_spans.push(Span::styled(" · ", Style::default().fg(t.c(&t.muted))));
+            mode_spans.push(Span::styled(ws_short, Style::default().fg(t.c(&t.muted))));
+        }
+        if view.project_config_active {
+            let proj_tok = " · .duo.toml";
+            if used_mode + proj_tok.width() <= left_budget {
+                used_mode += proj_tok.width();
+                mode_spans.push(Span::styled(" · ", Style::default().fg(t.c(&t.muted))));
+                mode_spans.push(Span::styled(
+                    ".duo.toml",
+                    Style::default().fg(t.c(&t.accent)),
+                ));
+            }
+        }
+
+        let badge = format!("[{}] ", view.thread.kind().badge());
+        let title_budget = left_budget.saturating_sub(used_mode + 3 + badge.width());
+        if title_budget >= 6 {
+            let title_short = truncate_chars(&view.thread.title, title_budget.min(26));
+            used_mode += 3 + badge.width() + title_short.width();
             mode_spans.push(Span::styled(" · ", Style::default().fg(t.c(&t.muted))));
             mode_spans.push(Span::styled(
-                ".duo.toml",
-                Style::default().fg(t.c(&t.accent)),
+                badge,
+                Style::default()
+                    .fg(t.c(&t.muted))
+                    .add_modifier(Modifier::BOLD),
             ));
+            mode_spans.push(Span::styled(title_short, Style::default().fg(t.c(&t.text))));
         }
-    }
-
-    let badge = format!("[{}] ", view.thread.kind().badge());
-    let title_budget = left_budget.saturating_sub(used_mode + 3 + badge.width());
-    if title_budget >= 6 {
-        let title_short = truncate_chars(&view.thread.title, title_budget.min(26));
-        used_mode += 3 + badge.width() + title_short.width();
-        mode_spans.push(Span::styled(" · ", Style::default().fg(t.c(&t.muted))));
-        mode_spans.push(Span::styled(
-            badge,
-            Style::default()
-                .fg(t.c(&t.muted))
-                .add_modifier(Modifier::BOLD),
-        ));
-        mode_spans.push(Span::styled(title_short, Style::default().fg(t.c(&t.text))));
     }
 
     let row1 = match t.status_layout {

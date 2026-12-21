@@ -65,6 +65,7 @@ pub struct AppConfig {
     pub smooth_scroll: bool,
     pub keymap_profile: KeymapProfile,
     pub custom_keybinds: HashMap<String, String>,
+    pub compact_ui: bool,
 }
 
 impl Default for AppConfig {
@@ -132,6 +133,7 @@ impl Default for AppConfig {
             smooth_scroll: true,
             keymap_profile: KeymapProfile::Standard,
             custom_keybinds: HashMap::new(),
+            compact_ui: false,
         }
     }
 }

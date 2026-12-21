@@ -62,7 +62,7 @@ impl SettingsModalState {
         match tab {
             SettingsTab::Startup => 10,
             SettingsTab::Orchestrator => 5,
-            SettingsTab::Interface => 9,
+            SettingsTab::Interface => 10,
             SettingsTab::System => 6,
         }
     }
@@ -98,7 +98,7 @@ impl SettingsModalState {
     pub fn selected_action(&self) -> Option<SettingsAction> {
         match (self.active_tab, self.selected) {
             (SettingsTab::Orchestrator, 4) => Some(SettingsAction::OpenModelPicker),
-            (SettingsTab::Interface, 8) => Some(SettingsAction::OpenThemePicker),
+            (SettingsTab::Interface, 9) => Some(SettingsAction::OpenThemePicker),
             (SettingsTab::System, 0 | 1 | 5) => Some(SettingsAction::EditText),
             _ => None,
         }
@@ -208,6 +208,7 @@ impl SettingsModalState {
                 5 => cfg.link_click_mode = cfg.link_click_mode.cycle(forward),
                 6 => cfg.auto_copy_selection = !cfg.auto_copy_selection,
                 7 => cfg.keymap_profile = cfg.keymap_profile.cycle(forward),
+                8 => cfg.compact_ui = !cfg.compact_ui,
                 _ => {}
             },
             SettingsTab::System => match self.selected {

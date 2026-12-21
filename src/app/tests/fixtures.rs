@@ -8,6 +8,7 @@ use crate::store::{HistoryStore, StorePaths};
 use crate::theme::Theme;
 use crate::types::{ChatMode, DuoThread, OrchDirection, QuotaInfo, SafetyMode};
 use crate::ui::chat_list::ChatListState;
+use crate::ui::command_palette::CommandPaletteState;
 use crate::ui::diff_modal::DiffModalState;
 use crate::ui::keys_modal::KeysModalState;
 use crate::ui::model_picker::ModelPickerState;
@@ -69,6 +70,7 @@ pub(super) fn make_test_app_with_history(
             diff_modal: DiffModalState::default(),
             diff_req_id: 0,
             keys_modal: KeysModalState::default(),
+            command_palette: CommandPaletteState::default(),
         },
         prev_workspace: None,
         show_tool_details: false,
@@ -79,6 +81,8 @@ pub(super) fn make_test_app_with_history(
         search: SearchState::default(),
         skills: Vec::new(),
         notice: NoticeState::default(),
+        recent_actions: std::collections::VecDeque::new(),
+        ctrl_c_armed_at: None,
         explicit_mode: None,
         user_interacted_before_continue: false,
         needs_redraw: true,

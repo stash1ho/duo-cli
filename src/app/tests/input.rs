@@ -150,7 +150,13 @@ fn test_ctrl_c_copies_selection_without_quitting() {
     assert!(app.selection.mouse.is_none());
     assert_eq!(app.notice.as_deref(), Some("Выделенный текст скопирован"));
 
-    // Plain Ctrl+C with no active selection still quits
+    // First plain Ctrl+C arms quit safely without losing state; second Ctrl+C quits.
+    app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(!app.should_quit);
+    assert!(app
+        .notice
+        .as_deref()
+        .is_some_and(|n| n.contains("Ctrl+C ещё раз")));
     app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(app.should_quit);
 }

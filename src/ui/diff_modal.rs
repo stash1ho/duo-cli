@@ -3,7 +3,7 @@ use crate::types::truncate_chars;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,32 +66,21 @@ pub fn render_diff_modal(f: &mut Frame, state: &DiffModalState, theme: &Theme) {
     let area = centered_rect(86, 82, f.area());
     f.render_widget(Clear, area);
 
-    let btype = if theme.rounded_borders {
-        BorderType::Rounded
-    } else {
-        BorderType::Plain
-    };
-
     let count = state.entries.len();
     let title = if state.loading {
-        " Diff изменений (загрузка...) ".to_string()
+        "Diff изменений (загрузка...)".to_string()
     } else if let Some(cur) = state.current_entry() {
         format!(
-            " Diff изменений ({}/{}) · {} ",
+            "Diff изменений ({}/{}) · {}",
             state.selected.min(count.saturating_sub(1)) + 1,
             count,
             truncate_chars(&cur.title, 38)
         )
     } else {
-        " Diff изменений (пусто) ".to_string()
+        "Diff изменений (пусто)".to_string()
     };
 
-    let block = Block::default()
-        .title(title)
-        .borders(Borders::ALL)
-        .border_type(btype)
-        .border_style(Style::default().fg(theme.c(&theme.accent)))
-        .style(Style::default().bg(theme.c(&theme.surface)));
+    let block = crate::ui::chrome::modal_block(title, theme);
 
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -209,13 +198,7 @@ pub fn render_diff_modal(f: &mut Frame, state: &DiffModalState, theme: &Theme) {
 }
 
 fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
-    let min_h = 14u16.min(r.height);
-    let min_w = 50u16.min(r.width);
-    let target_h = (r.height * percent_y / 100).max(min_h);
-    let target_w = (r.width * percent_x / 100).max(min_w);
-    let y = r.y + r.height.saturating_sub(target_h) / 2;
-    let x = r.x + r.width.saturating_sub(target_w) / 2;
-    Rect::new(x, y, target_w, target_h)
+    crate::ui::chrome::modal_rect(r, percent_x, percent_y, 50, 14, r.width, r.height)
 }
 
 #[cfg(test)]

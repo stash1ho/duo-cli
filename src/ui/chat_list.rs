@@ -232,7 +232,7 @@ pub fn render_chat_list_modal(f: &mut Frame, state: &ChatListState, theme: &Them
             .map(|e| truncate_chars(&e.title, 28))
             .unwrap_or_default();
         Paragraph::new(format!(
-            "Удалить «{sel_title}»?  Enter / y — подтвердить · Esc / n — отмена"
+            "Удалить «{sel_title}»?  Enter / y / д — удалить · Esc / n / н — отмена"
         ))
         .block(
             Block::default()
@@ -334,7 +334,7 @@ pub fn render_chat_list_modal(f: &mut Frame, state: &ChatListState, theme: &Them
     }
 
     let hint = Paragraph::new(truncate_chars(
-        "Enter: открыть · Tab: папка/все · ←/→: фильтр · F2: имя · ^P: закрепить · Del: удалить · Esc",
+        "Enter: открыть · Tab: папка/все · ←/→: фильтр · F2: имя · Ctrl+P: закрепить · Del: удалить · Esc",
         inner.width as usize,
     ))
     .style(Style::default().fg(theme.c(&theme.muted)));
@@ -342,15 +342,7 @@ pub fn render_chat_list_modal(f: &mut Frame, state: &ChatListState, theme: &Them
 }
 
 pub fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
-    let w = ((r.width as u32 * percent_x as u32) / 100)
-        .max(r.width.min(54) as u32)
-        .min(r.width as u32) as u16;
-    let h = ((r.height as u32 * percent_y as u32) / 100)
-        .max(r.height.min(16) as u32)
-        .min(r.height as u32) as u16;
-    let x = r.x + r.width.saturating_sub(w) / 2;
-    let y = r.y + r.height.saturating_sub(h) / 2;
-    Rect::new(x, y, w, h)
+    crate::ui::chrome::modal_rect(r, percent_x, percent_y, 54, 16, r.width, r.height)
 }
 
 #[cfg(test)]

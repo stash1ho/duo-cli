@@ -4,10 +4,10 @@ use crate::config::AppConfig;
 use crate::theme::Theme;
 use crate::types::truncate_chars;
 use crate::types::ChatMode;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
 fn bool_str(v: bool) -> &'static str {
@@ -32,20 +32,13 @@ pub fn render_settings_modal(
     cfg: &AppConfig,
     theme: &Theme,
 ) {
-    let area = centered_rect(82, 76, f.area());
+    let area = crate::ui::chrome::modal_rect(f.area(), 82, 76, 54, 16, 114, 30);
     f.render_widget(Clear, area);
 
-    let btype = if theme.rounded_borders {
-        BorderType::Rounded
-    } else {
-        BorderType::Plain
-    };
-    let block = Block::default()
-        .title(" Настройки duo (~/.config/duo/config.toml) ")
-        .borders(Borders::ALL)
-        .border_type(btype)
-        .border_style(Style::default().fg(theme.c(&theme.accent)))
-        .style(Style::default().bg(theme.c(&theme.surface)));
+    let block = crate::ui::chrome::modal_block(
+        "Настройки duo (~/.config/duo/config.toml)".to_string(),
+        theme,
+    );
 
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -63,31 +56,18 @@ pub fn render_settings_modal(
         .split(inner);
 
     let tabs = [
-        (SettingsTab::Startup, "1. Запуск и чаты"),
-        (SettingsTab::Orchestrator, "2. Оркестратор"),
-        (SettingsTab::Interface, "3. Интерфейс"),
-        (SettingsTab::System, "4. Система"),
+        (state.active_tab == SettingsTab::Startup, "1 Запуск и чаты"),
+        (
+            state.active_tab == SettingsTab::Orchestrator,
+            "2 Оркестратор",
+        ),
+        (state.active_tab == SettingsTab::Interface, "3 Интерфейс"),
+        (state.active_tab == SettingsTab::System, "4 Система"),
     ];
-    let mut tab_spans = vec![Span::raw(" ")];
-    for (tab, label) in tabs {
-        let active = tab == state.active_tab;
-        let st = if active {
-            Style::default()
-                .fg(theme.c(&theme.accent))
-                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
-        } else {
-            Style::default().fg(theme.c(&theme.muted))
-        };
-        tab_spans.push(Span::styled(label, st));
-        tab_spans.push(Span::raw("   "));
-    }
     f.render_widget(
         Paragraph::new(vec![
-            Line::from(tab_spans),
-            Line::from(Span::styled(
-                "─".repeat(chunks[0].width as usize),
-                Style::default().fg(theme.c(&theme.border)),
-            )),
+            crate::ui::chrome::tab_strip(&tabs, chunks[0].width, theme),
+            crate::ui::chrome::hairline(chunks[0].width, theme),
         ]),
         chunks[0],
     );
@@ -147,7 +127,7 @@ pub fn render_settings_modal(
                     cfg.busy_send_mode.label().to_string(),
                 ),
             ];
-            render_kv_rows(&items, state.selected, theme)
+            render_kv_rows(&items, state.selected, chunks[1].width, theme)
         }
         SettingsTab::Orchestrator => {
             let iter_str = format!("{}", cfg.max_orch_iterations);
@@ -170,10 +150,10 @@ pub fn render_settings_modal(
                 ("Лимит сообщений handoff", handoff_n),
                 ("Модели по умолчанию", model_summary),
             ];
-            render_kv_rows(&items, state.selected, theme)
+            render_kv_rows(&items, state.selected, chunks[1].width, theme)
         }
         SettingsTab::Interface => {
-            let items: [(&str, String); 9] = [
+            let items: [(&str, String); 10] = [
                 (
                     "Инструменты при открытии",
                     if cfg.default_show_tool_details {
@@ -214,11 +194,15 @@ pub fn render_settings_modal(
                     cfg.keymap_profile.short_label().to_string(),
                 ),
                 (
+                    "Компактный интерфейс",
+                    on_off_str(cfg.compact_ui).to_string(),
+                ),
+                (
                     "Оформление и тема",
                     format!("{}  [Enter → /theme]", theme.name),
                 ),
             ];
-            render_kv_rows(&items, state.selected, theme)
+            render_kv_rows(&items, state.selected, chunks[1].width, theme)
         }
         SettingsTab::System => {
             let agy_badge = if AppConfig::binary_exists(&cfg.agy_bin) {
@@ -256,7 +240,7 @@ pub fn render_settings_modal(
                 ),
                 ("Оболочка ! bash (shell)", cfg.bash_shell.clone()),
             ];
-            render_kv_rows(&items, state.selected, theme)
+            render_kv_rows(&items, state.selected, chunks[1].width, theme)
         }
     };
 
@@ -312,38 +296,41 @@ pub fn render_settings_modal(
     );
 }
 
-fn render_kv_rows(items: &[(&str, String)], selected: usize, theme: &Theme) -> Vec<Line<'static>> {
+fn render_kv_rows(
+    items: &[(&str, String)],
+    selected: usize,
+    width: u16,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
     items
         .iter()
         .enumerate()
         .map(|(i, (label, val))| {
             let is_sel = i == selected;
+            let bg = if is_sel {
+                theme.c(&theme.hover_bg)
+            } else {
+                theme.c(&theme.surface)
+            };
             let lead = if is_sel { "▸ " } else { "  " };
             let name_st = if is_sel {
                 Style::default()
                     .fg(theme.c(&theme.accent))
+                    .bg(bg)
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(theme.c(&theme.text))
+                Style::default().fg(theme.c(&theme.text)).bg(bg)
             };
+            let label_col = format!("{label:<30}");
+            let val_col = format!("‹ {val} ›");
+            let used = 3 + label_col.chars().count() + val_col.chars().count();
+            let pad = (width as usize).saturating_sub(used);
             Line::from(vec![
                 Span::styled(format!(" {lead}"), name_st),
-                Span::styled(format!("{label:<30}"), name_st),
-                Span::styled(
-                    format!("‹ {val} ›"),
-                    Style::default().fg(theme.c(&theme.text)),
-                ),
+                Span::styled(label_col, name_st),
+                Span::styled(val_col, Style::default().fg(theme.c(&theme.text)).bg(bg)),
+                Span::styled(" ".repeat(pad), Style::default().bg(bg)),
             ])
         })
         .collect()
-}
-
-fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
-    let min_h = 16u16.min(r.height);
-    let min_w = 54u16.min(r.width);
-    let target_h = (r.height * percent_y / 100).max(min_h);
-    let target_w = (r.width * percent_x / 100).max(min_w);
-    let y = r.y + r.height.saturating_sub(target_h) / 2;
-    let x = r.x + r.width.saturating_sub(target_w) / 2;
-    Rect::new(x, y, target_w, target_h)
 }

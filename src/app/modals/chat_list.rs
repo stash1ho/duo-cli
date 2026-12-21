@@ -53,10 +53,10 @@ impl App {
         }
         if self.modals.chat_list.confirm_delete {
             match key.code {
-                KeyCode::Esc | KeyCode::Char('n' | 'N' | 'т' | 'Т') if is_press => {
+                KeyCode::Esc | KeyCode::Char('n' | 'N' | 'н' | 'Н') if is_press => {
                     self.modals.chat_list.confirm_delete = false;
                 }
-                KeyCode::Enter | KeyCode::Char('y' | 'Y' | 'н' | 'Н') if is_press => {
+                KeyCode::Enter | KeyCode::Char('y' | 'Y' | 'д' | 'Д') if is_press => {
                     self.modals.chat_list.confirm_delete = false;
                     if let Some(entry) = self.modals.chat_list.current_selection() {
                         let key = chat_entry_key(&entry);

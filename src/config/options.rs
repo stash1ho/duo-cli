@@ -81,6 +81,7 @@ pub enum KeymapProfile {
 }
 
 impl KeymapProfile {
+    #[allow(dead_code)]
     pub fn label(&self) -> &'static str {
         match self {
             Self::Standard => "Standard (Ctrl+F поиск, Ctrl+D diff)",

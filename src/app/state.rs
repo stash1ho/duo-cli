@@ -1,3 +1,4 @@
+use crate::actions::{ActionContextSnapshot, ActionId};
 use crate::backend::bash::BashEvent;
 use crate::complete::{discover_local_skills, CompletionItem, CompletionState};
 use crate::config::{find_project_config, AppConfig, StartupAction, TasksPanelBehavior};
@@ -14,6 +15,7 @@ use crate::types::{
     TaskStep,
 };
 use crate::ui::chat_list::ChatListState;
+use crate::ui::command_palette::CommandPaletteState;
 use crate::ui::diff_modal::{DiffEntry, DiffModalState};
 use crate::ui::keys_modal::KeysModalState;
 use crate::ui::model_picker::ModelPickerState;
@@ -372,6 +374,7 @@ pub(super) struct ModalState {
     pub(super) diff_modal: DiffModalState,
     pub(super) diff_req_id: u64,
     pub(super) keys_modal: KeysModalState,
+    pub(super) command_palette: CommandPaletteState,
 }
 
 impl ModalState {
@@ -383,6 +386,7 @@ impl ModalState {
             || self.settings_modal.open
             || self.diff_modal.open
             || self.keys_modal.open
+            || self.command_palette.open
     }
 
     pub(super) fn any_prompt_overlay_open(&self) -> bool {
@@ -486,6 +490,8 @@ pub(crate) struct App {
     pub(super) search: SearchState,
     pub(super) skills: Vec<(String, String)>,
     pub(super) notice: NoticeState,
+    pub(super) recent_actions: VecDeque<ActionId>,
+    pub(super) ctrl_c_armed_at: Option<Instant>,
     pub(super) explicit_mode: Option<ChatMode>,
     pub(super) user_interacted_before_continue: bool,
     pub(super) needs_redraw: bool,
@@ -580,6 +586,7 @@ impl App {
                 diff_modal: DiffModalState::default(),
                 diff_req_id: 0,
                 keys_modal: KeysModalState::default(),
+                command_palette: CommandPaletteState::default(),
             },
             prev_workspace: None,
             show_tool_details,
@@ -592,6 +599,8 @@ impl App {
             search: SearchState::default(),
             skills,
             notice: NoticeState::default(),
+            recent_actions: VecDeque::new(),
+            ctrl_c_armed_at: None,
             explicit_mode: initial_mode,
             user_interacted_before_continue: false,
             needs_redraw: true,
@@ -656,6 +665,36 @@ impl App {
         self.notice.clear();
     }
 
+    pub(in crate::app) fn action_context_snapshot(&self) -> ActionContextSnapshot {
+        let has_assistant_reply = self
+            .thread
+            .messages
+            .iter()
+            .any(|m| matches!(m.role, crate::types::MessageRole::Assistant(_)));
+        ActionContextSnapshot {
+            is_busy: self.agent.is_busy(),
+            has_messages: !self.thread.messages.is_empty(),
+            has_assistant_reply,
+            has_tasks: !self.tasks.is_empty(),
+            has_attachments: !self.input.pending_images.is_empty(),
+            is_orch_mode: self.mode == ChatMode::Orch,
+            is_scrolled_up: self.is_scrolled_up(),
+            bash_mode: self.input.bash_mode,
+            has_queued: !self.agent.queued_prompts.is_empty(),
+        }
+    }
+
+    pub(in crate::app) fn record_recent_action(&mut self, id: ActionId) {
+        if id == ActionId::CommandPalette {
+            return;
+        }
+        self.recent_actions.retain(|&x| x != id);
+        self.recent_actions.push_front(id);
+        while self.recent_actions.len() > 8 {
+            self.recent_actions.pop_back();
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn new_for_bench(
         config: AppConfig,
@@ -710,6 +749,7 @@ impl App {
                 diff_modal: DiffModalState::default(),
                 diff_req_id: 0,
                 keys_modal: KeysModalState::default(),
+                command_palette: CommandPaletteState::default(),
             },
             prev_workspace: None,
             show_tool_details: false,
@@ -721,6 +761,8 @@ impl App {
             search: SearchState::default(),
             skills: Vec::new(),
             notice: NoticeState::default(),
+            recent_actions: VecDeque::new(),
+            ctrl_c_armed_at: None,
             explicit_mode: None,
             user_interacted_before_continue: false,
             needs_redraw: true,

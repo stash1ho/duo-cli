@@ -1,11 +1,16 @@
 pub mod chat_list;
+pub mod chrome;
+pub mod command_palette;
 pub mod diff_modal;
+pub mod header;
+pub mod hints;
 pub mod keys_modal;
 pub mod markdown;
 pub mod model_picker;
 pub mod settings_modal;
 pub mod theme_picker;
 pub mod usage_modal;
+pub mod welcome;
 
 pub use markdown::{RowWrapJoin, SelectableRow};
 
@@ -22,6 +27,8 @@ mod effects;
 mod input;
 mod overlays;
 mod panels;
+#[cfg(test)]
+mod preview_export;
 mod selection;
 mod status;
 #[cfg(test)]

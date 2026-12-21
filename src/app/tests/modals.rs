@@ -137,6 +137,7 @@ fn keys_usage_and_model_modals_navigate_and_cancel() {
 
     let mut app = make_test_app();
     app.open_keys_modal();
+    app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
     app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
     let scrolled = app.modals.keys_modal.scroll;
     assert!(scrolled > 0);
@@ -145,16 +146,15 @@ fn keys_usage_and_model_modals_navigate_and_cancel() {
     app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
     app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
     assert!(app.modals.keys_modal.scroll < 100);
-    app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
-    assert_eq!(app.modals.keys_modal.active_tab, KeysTab::Customize);
-    app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+    assert_eq!(app.modals.keys_modal.active_tab, KeysTab::Actions);
+    app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
     assert_ne!(app.base_config.keymap_profile, KeymapProfile::Standard);
-    app.handle_key(KeyEvent::new(KeyCode::Char('к'), KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
     assert_eq!(app.base_config.keymap_profile, KeymapProfile::Standard);
-    app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
     app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert!(!app.modals.keys_modal.open);
-    assert_eq!(app.base_config.keymap_profile, KeymapProfile::Standard);
 
     // Usage modal scroll and close.
     app.modals.usage_modal.open = true;

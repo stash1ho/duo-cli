@@ -32,6 +32,15 @@ pub(in crate::ui) fn render_chat_feed(
 
     let content_width = (inner.width as usize).max(12);
 
+    if view.thread.messages.is_empty() && view.busy_label.is_none() && view.search.is_none() {
+        crate::ui::welcome::render_welcome(f, inner, view);
+        return FeedRenderResult {
+            area: Rect::default(),
+            feed_rect: inner,
+            ..FeedRenderResult::default()
+        };
+    }
+
     let MarkdownRenderCache { md, feed } = cache;
     feed.sync(view, content_width, md);
     let search_matches = feed.search_matches(view);

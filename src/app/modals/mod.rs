@@ -2,6 +2,7 @@ mod chat_list;
 mod diff;
 mod keys;
 mod model_picker;
+mod palette;
 mod permissions;
 mod plan_confirm;
 mod questions;

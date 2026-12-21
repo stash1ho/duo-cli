@@ -88,6 +88,12 @@ impl App {
                     if self.notice.expire_if_elapsed(Duration::from_secs(4)) {
                         self.needs_redraw = true;
                     }
+                    if self
+                        .ctrl_c_armed_at
+                        .is_some_and(|t| t.elapsed() >= Duration::from_millis(2500))
+                    {
+                        self.ctrl_c_armed_at = None;
+                    }
                     // Refresh Codex & AGY quotas asynchronously from session logs every ~5 seconds.
                     if tick_count.is_multiple_of(42) {
                         self.spawn_quota_refresh();

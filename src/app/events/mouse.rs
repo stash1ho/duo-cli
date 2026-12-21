@@ -18,7 +18,8 @@ impl App {
             || self.modals.theme_picker.open
             || self.modals.settings_modal.open
             || self.modals.diff_modal.open
-            || self.modals.keys_modal.open;
+            || self.modals.keys_modal.open
+            || self.modals.command_palette.open;
         let overlay_open = self.modals.usage_modal.open || self.modals.any_prompt_overlay_open();
         match m.kind {
             MouseEventKind::Moved => {
@@ -37,9 +38,22 @@ impl App {
                 let step = self.config.scroll_lines_per_tick.clamp(1, 20);
                 if self.modals.diff_modal.open {
                     self.modals.diff_modal.scroll = self.modals.diff_modal.scroll.saturating_sub(3);
+                } else if self.modals.command_palette.open {
+                    let ctx = self.action_context_snapshot();
+                    let len = self
+                        .modals
+                        .command_palette
+                        .filtered(&self.config, &self.recent_actions, &ctx)
+                        .len();
+                    self.modals.command_palette.move_up(len);
                 } else if self.modals.keys_modal.open {
-                    if self.modals.keys_modal.active_tab == KeysTab::Customize {
-                        self.modals.keys_modal.move_up();
+                    if self.modals.keys_modal.active_tab == KeysTab::Actions {
+                        let len = self
+                            .modals
+                            .keys_modal
+                            .filtered_actions(&self.base_config)
+                            .len();
+                        self.modals.keys_modal.move_up(len);
                     } else {
                         self.modals.keys_modal.scroll_up(2);
                     }
@@ -56,9 +70,22 @@ impl App {
                 let step = self.config.scroll_lines_per_tick.clamp(1, 20);
                 if self.modals.diff_modal.open {
                     self.modals.diff_modal.scroll = self.modals.diff_modal.scroll.saturating_add(3);
+                } else if self.modals.command_palette.open {
+                    let ctx = self.action_context_snapshot();
+                    let len = self
+                        .modals
+                        .command_palette
+                        .filtered(&self.config, &self.recent_actions, &ctx)
+                        .len();
+                    self.modals.command_palette.move_down(len);
                 } else if self.modals.keys_modal.open {
-                    if self.modals.keys_modal.active_tab == KeysTab::Customize {
-                        self.modals.keys_modal.move_down();
+                    if self.modals.keys_modal.active_tab == KeysTab::Actions {
+                        let len = self
+                            .modals
+                            .keys_modal
+                            .filtered_actions(&self.base_config)
+                            .len();
+                        self.modals.keys_modal.move_down(len);
                     } else {
                         self.modals.keys_modal.scroll_down(2);
                     }

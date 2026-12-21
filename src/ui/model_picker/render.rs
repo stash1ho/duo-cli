@@ -2,33 +2,19 @@ use super::{compact_agy_role_short, ModelPickerState, OrchPickerField};
 use crate::store::is_agy_orchestrator_model;
 use crate::theme::Theme;
 use crate::types::{truncate_chars, AgentKind, ModelOption};
-use crate::ui::chat_list::centered_rect;
+use crate::ui::chrome::{hairline, modal_block, modal_rect, tab_strip};
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
 use ratatui::Frame;
 
 pub fn render_model_picker_modal(f: &mut Frame, state: &ModelPickerState, theme: &Theme) {
-    let area = centered_rect(76, 72, f.area());
+    let area = modal_rect(f.area(), 76, 72, 48, 14, 102, 28);
     f.render_widget(Clear, area);
 
-    let border_type = if theme.rounded_borders {
-        BorderType::Rounded
-    } else {
-        BorderType::Plain
-    };
-
-    let outer = Block::default()
-        .title(" Выбор моделей и Effort ")
-        .borders(Borders::ALL)
-        .border_type(border_type)
-        .border_style(Style::default().fg(theme.c(&theme.border_active)))
-        .style(
-            Style::default()
-                .bg(theme.c(&theme.surface))
-                .fg(theme.c(&theme.text)),
-        );
+    let border_type = crate::ui::chrome::border_type(theme);
+    let outer = modal_block("Выбор моделей и Effort".to_string(), theme);
 
     let inner = outer.inner(area);
     f.render_widget(outer, area);
@@ -46,26 +32,20 @@ pub fn render_model_picker_modal(f: &mut Frame, state: &ModelPickerState, theme:
         .split(inner);
 
     // Provider tabs
-    let gem_style = if state.active_tab == AgentKind::Gemini {
-        Style::default()
-            .fg(theme.c(&theme.gemini_color))
-            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
-    } else {
-        Style::default().fg(theme.c(&theme.muted))
-    };
-    let gpt_style = if state.active_tab == AgentKind::Gpt {
-        Style::default()
-            .fg(theme.c(&theme.gpt_color))
-            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
-    } else {
-        Style::default().fg(theme.c(&theme.muted))
-    };
-    let tabs = Paragraph::new(Line::from(vec![
-        Span::styled("  [1] AGY (Gemini / Claude)  ", gem_style),
-        Span::raw("  |  "),
-        Span::styled("[2] Codex (GPT)  ", gpt_style),
-    ]));
-    f.render_widget(tabs, chunks[0]);
+    let tabs_data = [
+        (
+            state.active_tab == AgentKind::Gemini,
+            "1 AGY (Gemini / Claude)",
+        ),
+        (state.active_tab == AgentKind::Gpt, "2 Codex (GPT)"),
+    ];
+    f.render_widget(
+        Paragraph::new(vec![
+            tab_strip(&tabs_data, chunks[0].width, theme),
+            hairline(chunks[0].width, theme),
+        ]),
+        chunks[0],
+    );
 
     let (models, idx, eidx) = match state.active_tab {
         AgentKind::Gemini => (&state.agy_models, state.agy_idx, state.agy_effort_idx),

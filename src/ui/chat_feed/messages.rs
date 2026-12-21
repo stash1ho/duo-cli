@@ -78,14 +78,16 @@ impl FeedLines {
         phase: &str,
     ) {
         let t = view.theme;
-        let text = format!(
-            "── {} Оркестратор: {} → {} · {} ──",
+        let label = format!(
+            " {} {} → {} · {} ",
             t.orch_icon,
             from.label(),
             to.label(),
             phase
         );
-        for (part, join) in markdown::wrap_plain_with_joins(&text, content_width) {
+        let fill = content_width.saturating_sub(label.width() + 2);
+        let line_str = format!("──{label}{}", "─".repeat(fill.min(32)));
+        for (part, join) in markdown::wrap_plain_with_joins(&line_str, content_width) {
             self.lines.push(Line::from(Span::styled(
                 part,
                 Style::default()
@@ -102,9 +104,27 @@ impl FeedLines {
 
     pub(super) fn system(&mut self, view: &UiView<'_>, content_width: usize, msg: &ChatMessage) {
         let t = view.theme;
-        let style = Style::default().fg(t.c(&t.muted));
+        let lower = msg.content.to_lowercase();
+        let is_error = lower.contains("ошибка")
+            || lower.contains("error:")
+            || lower.contains("таймаут")
+            || lower.contains("не удалось")
+            || lower.contains("отменён");
+        let is_warn = !is_error && (lower.contains("предупреж") || lower.contains("обрезан"));
+        let (glyph, style) = if is_error {
+            (
+                "✗ ",
+                Style::default()
+                    .fg(t.c(&t.err_color))
+                    .add_modifier(Modifier::BOLD),
+            )
+        } else if is_warn {
+            ("⚠ ", Style::default().fg(t.c(&t.warn_color)))
+        } else {
+            ("• ", Style::default().fg(t.c(&t.muted)))
+        };
         for (s_i, (part, join)) in
-            markdown::wrap_plain_with_joins(&format!("• {}", msg.content), content_width)
+            markdown::wrap_plain_with_joins(&format!("{glyph}{}", msg.content), content_width)
                 .into_iter()
                 .enumerate()
         {
