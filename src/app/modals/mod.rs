@@ -1,4 +1,5 @@
 mod chat_list;
+mod confirmation;
 mod diff;
 mod keys;
 mod model_picker;

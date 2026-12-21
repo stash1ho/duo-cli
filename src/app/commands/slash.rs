@@ -1,5 +1,5 @@
 use crate::app::state::App;
-use crate::config::{write_project_config_template, BusySendMode};
+use crate::config::{write_project_config_template, BusySendMode, DisplayMode};
 use crate::store::{fork_thread, save_thread_export};
 use crate::theme::{Theme, ThemePreset};
 use crate::types::{ChatMode, OrchDirection, SafetyMode};
@@ -12,10 +12,24 @@ impl App {
 
         match name {
             "/help" => {
-                self.push_system_message(
-                    "Команды: /palette (^P / Alt+P), /chats (^R / Alt+H), /find (^F / ^/), /diff (^D / Alt+V), /model (Alt+M / F2), /keys (F1 / ?), /settings (F4), /theme (Alt+T), /usage (Alt+U), /compact (Alt+Z / F8), /tools (^T), /tasks (^G), /mode [plan|safe|auto] (Alt+S), /orch [gemini|gpt] (^O), /gemini, /gpt, /send-mode (Alt+I), /bash (!), /img (^V), /fork, /export, /new (^N), /clear, /project-config, /help, /quit (F10 / ^Q)"
-                        .into(),
-                );
+                let mut lines = vec!["Команды Duo".to_owned()];
+                for spec in crate::actions::ACTIONS {
+                    if let Some(cmd) = spec.slash_command {
+                        let key = crate::actions::effective_primary_key(
+                            spec.id,
+                            self.config.keymap_profile,
+                            &self.config.custom_keybinds,
+                        );
+                        lines.push(format!(
+                            "{}  {}  {}",
+                            cmd,
+                            spec.title,
+                            key.unwrap_or_default()
+                        ));
+                    }
+                }
+                lines.push("/compact [standard|minimal|focus]  /project-config  /help".into());
+                self.push_system_message(lines.join("\n"));
             }
             "/palette" | "/cmd" | "/commands" => self.open_command_palette(),
             "/tools" => {
@@ -26,7 +40,13 @@ impl App {
                     "Шаги инструментов свёрнуты"
                 });
             }
-            "/compact" | "/zen" => self.toggle_compact_ui(),
+            "/compact" | "/zen" => match arg.to_ascii_lowercase().as_str() {
+                "" => self.toggle_compact_ui(),
+                "standard" => self.set_display_mode(DisplayMode::Standard),
+                "minimal" => self.set_display_mode(DisplayMode::Minimal),
+                "focus" => self.set_display_mode(DisplayMode::Focus),
+                _ => self.set_notice("Использование: /compact [standard|minimal|focus]"),
+            },
             "/immediate" | "/steer" => {
                 self.set_busy_send_mode(BusySendMode::SendImmediately);
             }
@@ -41,7 +61,7 @@ impl App {
                     self.set_busy_send_mode(BusySendMode::Queue);
                 }
                 "" => self.toggle_busy_send_mode(),
-                _ => self.set_notice("Использование: /send-mode [queue|immediate] (или Alt+I)"),
+                _ => self.set_notice("Использование: /send-mode [queue|immediate]"),
             },
             "/gemini" | "/agy" => {
                 self.set_mode(ChatMode::Gemini);
@@ -136,20 +156,11 @@ impl App {
             "/model" | "/models" => self.open_model_picker(),
             "/new" => self.new_chat(),
             "/clear" => {
-                self.thread.messages.clear();
-                self.thread.last_synced_agy_idx = 0;
-                self.thread.last_synced_codex_idx = 0;
-                self.thread.agy_session_id = None;
-                self.thread.codex_session_id = None;
-                self.tasks.clear();
-                self.agent.queued_prompts.clear();
-                self.clear_pending_images();
-                self.selection.mouse = None;
-                self.close_search();
-                self.scroll_to_bottom();
-                self.viewport.clear_cache();
-                self.sync_history_from_thread();
-                self.save_or_clear_current_thread();
+                if self.agent.is_busy() {
+                    self.set_notice("Сначала остановите генерацию");
+                } else {
+                    self.modals.confirmation = Some(crate::ui::Confirmation::clear());
+                }
             }
             "/tasks" => {
                 self.tasks_expanded = !self.tasks_expanded;
@@ -171,34 +182,21 @@ impl App {
                     self.theme = Theme::load_or_create();
                     self.set_notice(format!("Тема загружена: {}", self.theme.name));
                 }
-                "codex" => {
-                    self.theme = Theme::from_preset(ThemePreset::Codex);
+                "midnight" | "daylight" | "codex" | "agy" => {
+                    let preset = match arg.to_ascii_lowercase().as_str() {
+                        "codex" => ThemePreset::Codex,
+                        "agy" => ThemePreset::Agy,
+                        "daylight" => ThemePreset::Daylight,
+                        _ => ThemePreset::Midnight,
+                    };
+                    self.theme = Theme::from_preset(preset);
                     match self.theme.save() {
-                        Ok(()) => self.set_notice("Применена тема Codex (сохранена)"),
-                        Err(e) => {
-                            self.set_notice(format!("Тема Codex применена, но не сохранена: {e}"))
-                        }
-                    }
-                }
-                "agy" => {
-                    self.theme = Theme::from_preset(ThemePreset::Agy);
-                    match self.theme.save() {
-                        Ok(()) => self.set_notice("Применена тема AGY (сохранена)"),
-                        Err(e) => {
-                            self.set_notice(format!("Тема AGY применена, но не сохранена: {e}"))
-                        }
-                    }
-                }
-                "midnight" => {
-                    self.theme = Theme::from_preset(ThemePreset::Midnight);
-                    match self.theme.save() {
-                        Ok(()) => self.set_notice("Применена тема Midnight (сохранена)"),
-                        Err(e) => self
-                            .set_notice(format!("Тема Midnight применена, но не сохранена: {e}")),
+                        Ok(()) => self.set_notice(format!("Тема сохранена · {}", self.theme.name)),
+                        Err(e) => self.set_notice(format!("Ошибка сохранения темы: {e}")),
                     }
                 }
                 _ => {
-                    self.set_notice("Использование: /theme [codex|agy|midnight|reload]");
+                    self.set_notice("Использование: /theme [codex|agy|midnight|daylight|reload]");
                 }
             },
             "/plan-confirm" => {

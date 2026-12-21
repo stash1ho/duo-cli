@@ -339,6 +339,9 @@ fn stale_clipboard_paste_ignored_after_chat_switch_new_clear_submit_modal_and_qu
     // 3. /clear
     let ctx_clear = next_paste_ctx(&mut app);
     app.handle_slash_command("/clear");
+    app.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('y'),
+    ));
     assert_ignored(&mut app, ctx_clear, "slash_clear");
 
     // 4. Submit (submit_input)

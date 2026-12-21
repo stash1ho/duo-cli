@@ -131,7 +131,7 @@ pub(super) fn push_inline_diff_preview(
     if total > max_preview {
         out.push(Line::from(Span::styled(
             format!(
-                "    … ещё {} строк diff (/diff или Ctrl+D — весь diff)",
+                "    … ещё {} строк diff (/diff — все изменения)",
                 total - max_preview
             ),
             Style::default().fg(t.c(&t.muted)),
@@ -229,7 +229,7 @@ impl FeedLines {
             render_item(&mut self.lines, &mut self.line_meta, &group[1]);
             let hidden = group.len() - 3;
             self.lines.push(Line::from(Span::styled(
-                format!("    … ещё {hidden} (Ctrl+T — показать все)"),
+                format!("    … ещё {hidden} (/tools — показать все)"),
                 Style::default().fg(t.c(&t.muted)),
             )));
             self.line_meta.push(LineWrapMeta::default());

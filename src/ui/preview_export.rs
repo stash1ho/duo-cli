@@ -146,49 +146,50 @@ pub fn buffer_to_svg(buf: &Buffer, theme: &Theme, title: &str) -> String {
             let underline = cell.modifier.contains(Modifier::UNDERLINED);
             let dim = cell.modifier.contains(Modifier::DIM);
             let is_box = sym.chars().next().is_some_and(|c| {
-                matches!(
-                    c,
-                    '─' | '│'
-                        | '┌'
-                        | '┐'
-                        | '└'
-                        | '┘'
-                        | '├'
-                        | '┤'
-                        | '┬'
-                        | '┴'
-                        | '┼'
-                        | '╭'
-                        | '╮'
-                        | '╰'
-                        | '╯'
-                        | '█'
-                        | '░'
-                        | '▸'
-                        | '★'
-                        | '✦'
-                        | '◈'
-                        | '⇄'
-                        | '✓'
-                        | '✗'
-                        | '◐'
-                        | '○'
-                        | '●'
-                        | '⚠'
-                        | '↳'
-                        | '⠿'
-                        | '⣿'
-                        | '⣷'
-                        | '⣯'
-                        | '⣟'
-                        | '⡿'
-                        | '⢿'
-                        | '⣻'
-                        | '⣽'
-                        | '⣾'
-                        | '·'
-                        | '…'
-                )
+                ('─'..='╿').contains(&c)
+                    || matches!(
+                        c,
+                        '─' | '│'
+                            | '┌'
+                            | '┐'
+                            | '└'
+                            | '┘'
+                            | '├'
+                            | '┤'
+                            | '┬'
+                            | '┴'
+                            | '┼'
+                            | '╭'
+                            | '╮'
+                            | '╰'
+                            | '╯'
+                            | '█'
+                            | '░'
+                            | '▸'
+                            | '★'
+                            | '✦'
+                            | '◈'
+                            | '⇄'
+                            | '✓'
+                            | '✗'
+                            | '◐'
+                            | '○'
+                            | '●'
+                            | '⚠'
+                            | '↳'
+                            | '⠿'
+                            | '⣿'
+                            | '⣷'
+                            | '⣯'
+                            | '⣟'
+                            | '⡿'
+                            | '⢿'
+                            | '⣻'
+                            | '⣽'
+                            | '⣾'
+                            | '·'
+                            | '…'
+                    )
             });
 
             if is_box {
@@ -222,24 +223,26 @@ pub fn buffer_to_svg(buf: &Buffer, theme: &Theme, title: &str) -> String {
                 {
                     break;
                 }
-                if csym.chars().next().is_some_and(|c| {
-                    ('─'..='╿').contains(&c)
-                        || matches!(
-                            c,
-                            '╭' | '╮'
-                                | '╰'
-                                | '╯'
-                                | '▸'
-                                | '★'
-                                | '✦'
-                                | '◈'
-                                | '⇄'
-                                | '✓'
-                                | '✗'
-                                | '·'
-                                | '…'
-                        )
-                }) {
+                if x > start
+                    && csym.chars().next().is_some_and(|c| {
+                        ('─'..='╿').contains(&c)
+                            || matches!(
+                                c,
+                                '╭' | '╮'
+                                    | '╰'
+                                    | '╯'
+                                    | '▸'
+                                    | '★'
+                                    | '✦'
+                                    | '◈'
+                                    | '⇄'
+                                    | '✓'
+                                    | '✗'
+                                    | '·'
+                                    | '…'
+                            )
+                    })
+                {
                     break;
                 }
                 text.push_str(csym);
@@ -328,11 +331,6 @@ fn synthetic_main_thread() -> DuoThread {
     tool2.tool_category = Some(ToolCategory::Edit);
     tool2.tool_target = Some("src/store/coordinator.rs".into());
     tool2.timestamp = chrono::DateTime::from_timestamp(1734786003, 0).unwrap();
-    let mut err_msg = ChatMessage::basic(
-        MessageRole::System,
-        "[Gemini] Ошибка: таймаут ожидания дочернего процесса (fixture)",
-    );
-    err_msg.timestamp = chrono::DateTime::from_timestamp(1734786008, 0).unwrap();
     let mut bash_msg = ChatMessage {
         role: MessageRole::Bash {
             command: "cargo test --locked store::".into(),
@@ -344,7 +342,7 @@ fn synthetic_main_thread() -> DuoThread {
         ..ChatMessage::basic(MessageRole::System, "")
     };
     bash_msg.id = "bash-1".into();
-    t.messages = vec![u1, tool1, tool2, a1, err_msg, bash_msg];
+    t.messages = vec![u1, tool1, tool2, a1, bash_msg];
     t
 }
 
@@ -422,14 +420,70 @@ fn render_and_save(
 #[ignore]
 fn export_ux_previews() {
     let svg_dir = std::env::temp_dir().join("duo-ux-preview-svg");
-    let png_dir = Path::new("docs/ux-preview");
+    let png_dir = Path::new("docs/ux-preview-astra");
     fs::create_dir_all(&svg_dir).unwrap();
     fs::create_dir_all(png_dir).unwrap();
 
+    scenarios(|name, view| {
+        let (w, h) = match &name[..2] {
+            "22" => (80, 24),
+            "23" => (200, 60),
+            _ => (140, 42),
+        };
+        render_and_save(name, w, h, view, &svg_dir, png_dir);
+        if matches!(&name[..2], "07" | "10" | "11" | "12" | "13") {
+            for (w, h) in [(80, 24), (100, 30)] {
+                render_and_save(&format!("{name}-{w}x{h}"), w, h, view, &svg_dir, png_dir);
+            }
+        }
+    });
+}
+#[test]
+fn astra_frame_matrix() {
+    scenarios(|name, view| {
+        for (w, h) in [
+            (1, 1),
+            (24, 8),
+            (40, 12),
+            (80, 24),
+            (100, 30),
+            (120, 35),
+            (140, 42),
+            (160, 50),
+            (200, 60),
+        ] {
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let mut cache = MarkdownRenderCache::default();
+            terminal
+                .draw(|f| {
+                    let result = render_app(f, view, &mut cache);
+                    if let Some((x, y)) = result.cursor_pos {
+                        assert!(x < w && y < h, "{name} {w} {h} {x} {y}");
+                    }
+                    for (area, hit) in &result.hits {
+                        assert!(
+                            area.right() <= w && area.bottom() <= h,
+                            "{name} {w} {h} {hit:?}"
+                        );
+                    }
+                })
+                .unwrap();
+            if w >= 80 && view.any_modal_open() {
+                let cells = &terminal.backend().buffer().content;
+                let count = |symbol: &str| cells.iter().filter(|c| c.symbol() == symbol).count();
+                assert!(count("╭") > 0, "{name} {w}x{h}");
+                assert_eq!(count("╭"), count("╯"), "{name} {w}x{h}");
+            }
+        }
+    });
+}
+fn scenarios(mut show: impl FnMut(&str, &UiView<'_>)) {
     let theme = Theme::default();
     let cfg = synthetic_config();
     let mut compact_cfg = cfg.clone();
-    compact_cfg.compact_ui = true;
+    compact_cfg.set_display_mode(crate::config::DisplayMode::Focus);
+    let mut minimal_cfg = cfg.clone();
+    minimal_cfg.set_display_mode(crate::config::DisplayMode::Minimal);
     let quota = synthetic_quota();
     let empty_thread = DuoThread::new("/workspace/acme-service".into());
     let main_thread = synthetic_main_thread();
@@ -465,12 +519,6 @@ fn export_ux_previews() {
     let input_empty = vec![String::new()];
     let input_draft = vec!["Добавь тест на пустую строку заголовка".to_string()];
 
-    let base_view = |thread: &'static DuoThread| -> UiView<'static> {
-        let _ = thread;
-        unreachable!()
-    };
-    let _ = base_view;
-
     let cl_default = ChatListState::default();
     let mp_default = ModelPickerState::default();
     let um_default = UsageModalState::default();
@@ -482,6 +530,7 @@ fn export_ux_previews() {
     let comp_default = crate::complete::CompletionState::default();
 
     let mk = |thread, config, mode, compact_ui| UiView {
+        confirmation: None,
         thread,
         thread_rev: None,
         mode,
@@ -529,131 +578,136 @@ fn export_ux_previews() {
         notice: None,
     };
 
-    // 01-welcome
-    render_and_save(
+    show(
         "01-welcome",
-        140,
-        42,
         &mk(&empty_thread, &cfg, ChatMode::Orch, false),
-        &svg_dir,
-        png_dir,
     );
-
-    // 02-main-chat (140x42 + 80x24)
-    let mut v2 = mk(&main_thread, &cfg, ChatMode::Gpt, false);
-    v2.input_lines = &input_draft;
-    v2.cursor_col = input_draft[0].chars().count();
-    render_and_save("02-main-chat", 140, 42, &v2, &svg_dir, png_dir);
-    render_and_save("02-main-chat-80x24", 80, 24, &v2, &svg_dir, png_dir);
-
-    // 03-streaming
-    let mut v3 = mk(&main_thread, &cfg, ChatMode::Gpt, false);
-    v3.busy_label = Some("Генерация ответа");
-    v3.busy_elapsed_secs = Some(4);
-    v3.live_tps = Some(48.3);
-    v3.queued_preview = Some((1, "После этого проверь README"));
-    v3.tasks = &default_tasks;
-    render_and_save("03-streaming", 140, 42, &v3, &svg_dir, png_dir);
-
-    // 04-orchestration
-    let mut v4 = mk(&orch_thread, &cfg, ChatMode::Orch, false);
-    v4.tasks = &default_tasks;
-    v4.safety = SafetyMode::Plan;
-    render_and_save("04-orchestration", 140, 42, &v4, &svg_dir, png_dir);
-
-    // 05-command-palette
-    let mut cp = CommandPaletteState::default();
-    cp.open();
-    cp.selected = 1;
-    let mut v5 = mk(&main_thread, &cfg, ChatMode::Orch, false);
-    v5.command_palette = &cp;
-    render_and_save("05-command-palette", 140, 42, &v5, &svg_dir, png_dir);
-
-    // 06-chat-history
-    let cl = ChatListState {
+    let chat = || mk(&main_thread, &cfg, ChatMode::Gpt, false);
+    let mut v = chat();
+    v.input_lines = &input_draft;
+    v.cursor_col = input_draft[0].chars().count();
+    show("02-chat-standard", &v);
+    v.config = &minimal_cfg;
+    show("03-chat-minimal", &v);
+    v.config = &compact_cfg;
+    v.compact_ui = true;
+    show("04-chat-focus", &v);
+    show("22-compact-80x24", &v);
+    let mut v = chat();
+    v.busy_label = Some("Подготовка ответа");
+    v.busy_elapsed_secs = Some(4);
+    v.live_tps = Some(48.3);
+    v.queued_preview = Some((1, "После этого проверь README"));
+    v.tasks = &default_tasks;
+    show("05-streaming", &v);
+    let mut v = mk(&orch_thread, &cfg, ChatMode::Orch, false);
+    v.tasks = &default_tasks;
+    v.safety = SafetyMode::Plan;
+    show("06-orchestration", &v);
+    let now = chrono::Local::now();
+    let mut cl = ChatListState {
         open: true,
-        current_workspace: "/workspace/acme-service".into(),
-        scope: ChatScope::CurrentDir,
+        scope: ChatScope::AllPc,
         kind_filter: ChatKindFilter::All,
-        items: vec![
-            ChatListEntry {
-                id: "1".into(),
-                title: "Редизайн кэша и очереди".into(),
-                updated_at: "2026-12-21 18:40".into(),
-                sort_ts: 3,
-                kind: ThreadKind::Mix,
-                agy_id: Some("a1".into()),
-                codex_id: Some("c1".into()),
-                duo_thread_id: Some("d1".into()),
-                workspaces: vec!["/workspace/acme-service".into()],
-                pinned: true,
-            },
-            ChatListEntry {
-                id: "2".into(),
-                title: "Проверка миграций API".into(),
-                updated_at: "2026-12-21 17:15".into(),
-                sort_ts: 2,
-                kind: ThreadKind::Agy,
-                agy_id: Some("a2".into()),
-                codex_id: None,
-                duo_thread_id: None,
-                workspaces: vec!["/workspace/acme-service".into()],
-                pinned: false,
-            },
-            ChatListEntry {
-                id: "3".into(),
-                title: "Оптимизация рендера таблиц".into(),
-                updated_at: "2026-12-20 22:05".into(),
-                sort_ts: 1,
-                kind: ThreadKind::Gpt,
-                agy_id: None,
-                codex_id: Some("c3".into()),
-                duo_thread_id: None,
-                workspaces: vec!["/workspace/acme-service".into()],
-                pinned: false,
-            },
-        ],
+        current_workspace: main_thread.workspace.clone(),
+        selected: 2,
         ..Default::default()
     };
-    let mut v6 = mk(&main_thread, &cfg, ChatMode::Orch, false);
-    v6.chat_list = &cl;
-    render_and_save("06-chat-history", 140, 42, &v6, &svg_dir, png_dir);
-
-    // 07-model-picker
+    for (i, (days, title, kind, ws)) in [
+        (2, "Релиз клиента для Linux", ThreadKind::Mix, "desktop"),
+        (4, "Архитектура хранения", ThreadKind::Gpt, "acme-service"),
+        (
+            0,
+            "Редизайн кэша и очереди",
+            ThreadKind::Gpt,
+            "acme-service",
+        ),
+        (0, "Нагрузочные тесты API", ThreadKind::Mix, "acme-service"),
+        (0, "Ошибки синхронизации", ThreadKind::Agy, "desktop"),
+        (1, "Миграции PostgreSQL", ThreadKind::Gpt, "acme-service"),
+        (1, "Тесты для разбора флагов", ThreadKind::Agy, "cli"),
+        (3, "Профилирование рендера", ThreadKind::Mix, "desktop"),
+        (5, "Проверка кэша сборки", ThreadKind::Agy, "cli"),
+        (8, "Настройка CI", ThreadKind::Mix, "infra"),
+        (12, "Локализация подсказок", ThreadKind::Gpt, "desktop"),
+        (18, "Заметки к релизу", ThreadKind::Agy, "cli"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dt = now - chrono::Duration::days(days) - chrono::Duration::minutes((i % 5) as i64 * 4);
+        cl.items.push(ChatListEntry {
+            id: format!("chat-{i}"),
+            title: title.into(),
+            updated_at: dt.format("%Y-%m-%d %H:%M").to_string(),
+            sort_ts: dt.timestamp(),
+            kind,
+            agy_id: None,
+            codex_id: None,
+            duo_thread_id: Some(if i == 2 {
+                main_thread.id.clone()
+            } else {
+                format!("duo-{i}")
+            }),
+            workspaces: vec![format!("/workspace/{ws}")],
+            pinned: i < 2,
+        });
+    }
+    let history = |name: &str, cl: &ChatListState, show: &mut dyn FnMut(&str, &UiView<'_>)| {
+        let mut v = chat();
+        v.chat_list = cl;
+        show(name, &v);
+    };
+    history("07-chat-history", &cl, &mut show);
+    history("23-wide-200x60", &cl, &mut show);
+    cl.query = "кэша".into();
+    cl.selected = 0;
+    history("08-chat-history-search", &cl, &mut show);
+    cl.query.clear();
+    cl.selected = 3;
+    cl.menu = Some(1);
+    history("09-chat-history-actions", &cl, &mut show);
     let mut mp = ModelPickerState {
         open: true,
         agy_models: crate::store::fallback_agy_models(),
-        codex_models: vec![crate::types::ModelOption {
-            id: "gpt-6.2-sol".into(),
-            display_name: "GPT 6.2 Sol".into(),
-            efforts: vec!["low".into(), "medium".into(), "high".into()],
-            default_effort: "high".into(),
-        }],
+        codex_models: crate::store::fallback_codex_models(),
         ..Default::default()
     };
     mp.sync_from_config(&cfg);
-    let mut v7 = mk(&main_thread, &cfg, ChatMode::Orch, false);
-    v7.model_picker = &mp;
-    render_and_save("07-model-picker", 140, 42, &v7, &svg_dir, png_dir);
-
-    // 08-settings
+    mp.select(1);
+    let mut v = mk(&main_thread, &cfg, ChatMode::Orch, false);
+    v.model_picker = &mp;
+    show("10-model-picker-gemini", &v);
+    mp.switch(AgentKind::Gpt);
+    mp.select(1);
+    let mut v = mk(&main_thread, &cfg, ChatMode::Orch, false);
+    v.model_picker = &mp;
+    show("11-model-picker-gpt", &v);
     let mut sm = SettingsModalState::default();
     sm.open_with(&cfg);
+    let mut v = chat();
+    v.settings_modal = &sm;
+    show("12-settings", &v);
     sm.set_tab(SettingsTab::Interface);
-    sm.selected = 8;
-    let mut v8 = mk(&main_thread, &cfg, ChatMode::Orch, false);
-    v8.settings_modal = &sm;
-    render_and_save("08-settings", 140, 42, &v8, &svg_dir, png_dir);
-
-    // 09-keybindings
+    let mut v = chat();
+    v.settings_modal = &sm;
+    show("13-settings-interface", &v);
+    let mut cp = CommandPaletteState::default();
+    cp.open();
+    cp.selected = 1;
+    let mut v = chat();
+    v.command_palette = &cp;
+    show("14-command-palette", &v);
     let mut km = KeysModalState::default();
     km.open_with(&cfg);
     km.selected = 1;
-    let mut v9 = mk(&main_thread, &cfg, ChatMode::Orch, false);
-    v9.keys_modal = &km;
-    render_and_save("09-keybindings", 140, 42, &v9, &svg_dir, png_dir);
-
-    // 10-diff
+    let mut v = chat();
+    v.keys_modal = &km;
+    show("15-keybindings", &v);
+    km.capturing = true;
+    let mut v = chat();
+    v.keys_modal = &km;
+    show("16-keybinding-capture", &v);
     let mut dm = DiffModalState::default();
     dm.open_with(vec![
         DiffEntry {
@@ -665,11 +719,17 @@ fn export_ux_previews() {
             diff: "@@ -1,3 +1,5 @@\n+pub fn render_hint_bar(f: &mut Frame, area: Rect, view: &UiView<'_>) {\n+    let items = build_context_hints(view);\n+}".into(),
         },
     ]);
-    let mut v10 = mk(&main_thread, &cfg, ChatMode::Orch, false);
-    v10.diff_modal = &dm;
-    render_and_save("10-diff", 140, 42, &v10, &svg_dir, png_dir);
 
-    // 11-permissions
+    let mut v = chat();
+    v.diff_modal = &dm;
+    show("17-diff", &v);
+    let um = UsageModalState {
+        open: true,
+        scroll: 0,
+    };
+    let mut v = chat();
+    v.usage_modal = &um;
+    show("18-usage", &v);
     let perm_opts = vec![
         PermissionOption {
             id: "allow".into(),
@@ -682,17 +742,89 @@ fn export_ux_previews() {
             is_allow: false,
         },
     ];
-    let mut v11 = mk(&main_thread, &cfg, ChatMode::Gpt, false);
-    v11.active_permission = Some(PermissionOverlayView {
+
+    let mut v = chat();
+    v.active_permission = Some(PermissionOverlayView {
         agent: AgentKind::Gpt,
         title: "Запуск команды",
         detail: "$ cargo test --locked store::",
         options: &perm_opts,
         selected: 0,
     });
-    render_and_save("11-permissions", 140, 42, &v11, &svg_dir, png_dir);
+    show("19-permissions", &v);
+    let mut tp = ThemePickerState::default();
+    tp.open_with(&theme);
+    let mut v = chat();
+    v.theme_picker = &tp;
+    show("20-theme-picker", &v);
+    let mut v = chat();
+    v.confirmation = Some(crate::ui::Confirmation::clear());
+    show("21-clear-confirmation", &v);
 
-    // 12-compact-terminal (80x24 with compact_ui=true)
-    let v12 = mk(&main_thread, &compact_cfg, ChatMode::Gpt, true);
-    render_and_save("12-compact-terminal", 80, 24, &v12, &svg_dir, png_dir);
+    let light = Theme::from_preset(crate::theme::ThemePreset::Daylight);
+    let mut v = chat();
+    v.theme = &light;
+    v.settings_modal = &sm;
+    show("24-daylight", &v);
+    let mut v = mk(&orch_thread, &cfg, ChatMode::Orch, false);
+    v.active_plan_confirm = Some(crate::ui::PlanConfirmOverlayView {
+        selected: 1,
+        typing_revision: false,
+        revision_buf: "",
+    });
+    show("25-plan", &v);
+    let question = crate::types::QuestionItem {
+        id: "tests".into(),
+        header: "Покрытие тестами".into(),
+        prompt: "Какие проверки запустить после правок?".into(),
+        options: ["Только модуль хранения", "Все тесты проекта"]
+            .into_iter()
+            .map(|s| crate::types::QuestionOption {
+                label: s.into(),
+                description: String::new(),
+            })
+            .collect(),
+        multi_select: false,
+    };
+    let mut v = chat();
+    v.active_question = Some(crate::ui::QuestionOverlayView {
+        agent: AgentKind::Gpt,
+        question: &question,
+        index: 0,
+        total: 1,
+        selected_opt: 1,
+        multi_selected: &[],
+        typing_custom: false,
+        custom_buf: "",
+    });
+    show("26-question", &v);
+    let comp = crate::complete::CompletionState {
+        active: true,
+        query: "comp".into(),
+        items: crate::complete::complete_commands("comp", &[]),
+        ..Default::default()
+    };
+    let cmd = vec!["/comp".to_owned()];
+    let mut v = chat();
+    v.completion = &comp;
+    v.input_lines = &cmd;
+    v.cursor_col = 5;
+    show("27-completion", &v);
+    let mut v = chat();
+    v.search = Some(crate::ui::ChatSearchView {
+        query: "очередь",
+        typing: true,
+        current: 0,
+        total: 1,
+        active_line: None,
+    });
+    show("28-search", &v);
+    let mut alerts = synthetic_main_thread();
+    alerts.messages.push(ChatMessage::basic(
+        MessageRole::System,
+        "Ошибка записи файла. Проверьте доступ к папке проекта.",
+    ));
+    let mut v = mk(&alerts, &compact_cfg, ChatMode::Gpt, true);
+    v.notice = Some("Не удалось сохранить файл");
+    show("29-error", &v);
 }

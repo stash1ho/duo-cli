@@ -1,5 +1,4 @@
-use crate::theme::Theme;
-use crate::types::{truncate_chars, ChatMode};
+use crate::types::ChatMode;
 use crate::ui::chrome::badge;
 use crate::ui::view::UiView;
 use ratatui::layout::Rect;
@@ -29,14 +28,14 @@ pub fn render_header(f: &mut Frame, area: Rect, view: &UiView<'_>) {
 
     let mut left: Vec<Span<'static>> = vec![
         Span::styled(
-            " ✦ ",
+            " ◒ ",
             Style::default()
                 .fg(accent)
                 .bg(bg)
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            "duo",
+            "Duo",
             Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
@@ -46,9 +45,9 @@ pub fn render_header(f: &mut Frame, area: Rect, view: &UiView<'_>) {
     ];
 
     let chat_kind = match view.mode {
-        ChatMode::Gemini => "AGY",
+        ChatMode::Gemini => "Gemini",
         ChatMode::Gpt => "GPT",
-        ChatMode::Orch => "MIX",
+        ChatMode::Orch => "Orch",
     };
     let title_raw = if view.thread.messages.is_empty() {
         "Новый чат"
@@ -96,7 +95,7 @@ pub fn render_header(f: &mut Frame, area: Rect, view: &UiView<'_>) {
         ));
     }
     let ws_cap = (area.width as usize / 4).clamp(8, 28);
-    let ws_shown = truncate_chars(ws_name, ws_cap);
+    let ws_shown = super::components::clip(ws_name, ws_cap as u16);
     right_w += ws_shown.width() + 2;
     right.push(Span::styled(ws_shown, Style::default().fg(muted).bg(bg)));
     right.push(Span::styled(" ", Style::default().bg(bg)));
@@ -110,7 +109,7 @@ pub fn render_header(f: &mut Frame, area: Rect, view: &UiView<'_>) {
     let title_cap = (area.width as usize)
         .saturating_sub(left_used + right_w + kind_badge_w + 2)
         .max(6);
-    let title_shown = truncate_chars(title_raw, title_cap);
+    let title_shown = super::components::clip(title_raw, title_cap as u16);
     left.push(Span::styled(
         title_shown.clone(),
         Style::default().fg(fg).bg(bg),
@@ -136,5 +135,3 @@ pub fn render_header(f: &mut Frame, area: Rect, view: &UiView<'_>) {
         area,
     );
 }
-#[allow(dead_code)]
-fn _keep_theme_import(_: &Theme) {}

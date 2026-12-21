@@ -31,6 +31,7 @@ pub enum AgyModelSelection {
 
 #[derive(Debug)]
 pub struct ModelPickerState {
+    pub query: String,
     pub open: bool,
     pub active_tab: AgentKind,
     pub agy_models: Vec<ModelOption>,
@@ -49,6 +50,7 @@ pub struct ModelPickerState {
 impl Default for ModelPickerState {
     fn default() -> Self {
         Self {
+            query: String::new(),
             open: false,
             active_tab: AgentKind::Gemini,
             agy_models: Vec::new(),
@@ -83,6 +85,10 @@ impl ModelPickerState {
     }
 
     pub fn sync_from_config(&mut self, cfg: &AppConfig) {
+        self.agy_idx = 0;
+        self.codex_idx = 0;
+        self.agy_effort_idx = 0;
+        self.codex_effort_idx = 0;
         let (base_agy, suffix_eff) = split_agy_model_effort(&cfg.agy_model);
         let effective_agy_eff = suffix_eff.as_deref().unwrap_or(&cfg.agy_effort);
 
@@ -165,7 +171,7 @@ impl ModelPickerState {
                 return;
             }
         }
-        if *eidx >= m.efforts.len() {
+        if preferred.is_some() || *eidx >= m.efforts.len() {
             *eidx = m
                 .efforts
                 .iter()
@@ -174,66 +180,61 @@ impl ModelPickerState {
         }
     }
 
-    pub fn move_up(&mut self) {
+    pub fn active(&self) -> (&[ModelOption], usize, usize) {
         match self.active_tab {
-            AgentKind::Gemini => {
-                let len = self.agy_models.len();
-                if len > 0 {
-                    self.agy_idx = if self.agy_idx == 0 {
-                        len - 1
-                    } else {
-                        self.agy_idx - 1
-                    };
-                    let pref = self
-                        .agy_models
-                        .get(self.agy_idx)
-                        .map(|m| m.default_effort.clone());
-                    self.clamp_effort_idx(AgentKind::Gemini, pref.as_deref());
-                    if self.is_agy_orchestrator_selected() {
-                        self.orch_focus = OrchPickerField::PlannerModel;
-                    }
-                }
-            }
-            AgentKind::Gpt => {
-                let len = self.codex_models.len();
-                if len > 0 {
-                    self.codex_idx = if self.codex_idx == 0 {
-                        len - 1
-                    } else {
-                        self.codex_idx - 1
-                    };
-                    self.clamp_effort_idx(AgentKind::Gpt, None);
-                }
+            AgentKind::Gemini => (&self.agy_models, self.agy_idx, self.agy_effort_idx),
+            AgentKind::Gpt => (&self.codex_models, self.codex_idx, self.codex_effort_idx),
+        }
+    }
+    pub fn filtered(&self) -> Vec<usize> {
+        let q = self.query.trim().to_lowercase();
+        self.active()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                q.is_empty()
+                    || m.display_name.to_lowercase().contains(&q)
+                    || m.id.to_lowercase().contains(&q)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+    pub fn select(&mut self, idx: usize) {
+        let Some(m) = self.active().0.get(idx) else {
+            return;
+        };
+        if idx == self.active().1 {
+            return;
+        }
+        let pref = m.default_effort.clone();
+        match self.active_tab {
+            AgentKind::Gemini => self.agy_idx = idx,
+            AgentKind::Gpt => self.codex_idx = idx,
+        }
+        self.clamp_effort_idx(self.active_tab, Some(&pref));
+        self.orch_focus = OrchPickerField::PlannerModel;
+    }
+    pub fn refilter(&mut self) {
+        let ids = self.filtered();
+        if !ids.contains(&self.active().1) {
+            if let Some(&first) = ids.first() {
+                self.select(first);
             }
         }
     }
-
-    pub fn move_down(&mut self) {
-        match self.active_tab {
-            AgentKind::Gemini => {
-                let len = self.agy_models.len();
-                if len > 0 {
-                    self.agy_idx = (self.agy_idx + 1) % len;
-                    let pref = self
-                        .agy_models
-                        .get(self.agy_idx)
-                        .map(|m| m.default_effort.clone());
-                    self.clamp_effort_idx(AgentKind::Gemini, pref.as_deref());
-                    if self.is_agy_orchestrator_selected() {
-                        self.orch_focus = OrchPickerField::PlannerModel;
-                    }
-                }
-            }
-            AgentKind::Gpt => {
-                let len = self.codex_models.len();
-                if len > 0 {
-                    self.codex_idx = (self.codex_idx + 1) % len;
-                    self.clamp_effort_idx(AgentKind::Gpt, None);
-                }
-            }
-        }
+    pub fn switch(&mut self, agent: AgentKind) {
+        self.active_tab = agent;
+        self.query.clear();
     }
-
+    pub fn navigate(&mut self, forward: bool) {
+        let ids = self.filtered();
+        if ids.is_empty() {
+            return;
+        }
+        let cur = ids.iter().position(|&i| i == self.active().1).unwrap_or(0);
+        self.select(ids[cycle_index(cur, ids.len(), forward)]);
+    }
     pub fn orch_next_field(&mut self) {
         let (p_has_eff, e_has_eff) = self.role_has_efforts();
         self.orch_focus = match self.orch_focus {

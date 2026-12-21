@@ -22,7 +22,7 @@ impl App {
                         .apply_text_edit(&mut self.base_config)
                     {
                         self.reload_project_config(false);
-                        self.set_notice("Значение применено (Enter — сохранить)");
+                        self.set_notice("Значение принято · Ctrl+S сохранить настройки");
                     } else {
                         self.set_notice("Значение не может быть пустым");
                     }
@@ -50,36 +50,27 @@ impl App {
                 self.modals.settings_modal.open = false;
                 self.set_notice("Изменения настроек отменены");
             }
-            KeyCode::Enter if is_press => {
-                match self.modals.settings_modal.selected_action() {
-                    Some(SettingsAction::OpenModelPicker) => {
-                        if let Err(e) = self.base_config.save() {
-                            self.set_notice(format!("Ошибка сохранения настроек: {e}"));
-                        }
-                        self.reload_project_config(false);
-                        self.modals.settings_modal.open = false;
-                        self.modals.settings_modal.original = None;
-                        self.open_model_picker();
-                        return;
-                    }
-                    Some(SettingsAction::OpenThemePicker) => {
-                        if let Err(e) = self.base_config.save() {
-                            self.set_notice(format!("Ошибка сохранения настроек: {e}"));
-                        }
-                        self.reload_project_config(false);
-                        self.modals.settings_modal.open = false;
-                        self.modals.settings_modal.original = None;
-                        self.modals.theme_picker.open_with(&self.theme);
-                        return;
-                    }
-                    Some(SettingsAction::EditText) => {
-                        self.modals
-                            .settings_modal
-                            .start_text_edit(&self.base_config);
-                        return;
-                    }
-                    None => {}
+            KeyCode::Enter | KeyCode::Char('s' | 'ы')
+                if is_press
+                    && (key.code == KeyCode::Enter || key.modifiers == KeyModifiers::CONTROL) =>
+            {
+                let action = if key.code == KeyCode::Enter {
+                    self.modals.settings_modal.selected_action()
+                } else {
+                    None
+                };
+                if action == Some(SettingsAction::EditText) {
+                    self.modals
+                        .settings_modal
+                        .start_text_edit(&self.base_config);
+                    return;
                 }
+                if let Err(e) = self.base_config.save() {
+                    self.set_notice(format!("Ошибка сохранения настроек: {e}"));
+                    return;
+                }
+                self.modals.settings_modal.open = false;
+                self.modals.settings_modal.original = None;
                 self.reload_project_config(false);
                 self.show_tool_details = self.config.default_show_tool_details;
                 self.tasks_expanded = self.config.tasks_behavior == TasksPanelBehavior::Expanded;
@@ -88,18 +79,13 @@ impl App {
                 {
                     self.tasks.clear();
                 }
-                match self.base_config.save() {
-                    Ok(()) => {
-                        self.modals.settings_modal.open = false;
-                        self.modals.settings_modal.original = None;
-                        self.set_notice(format!(
-                            "Настройки сохранены в {}",
-                            AppConfig::config_path().display()
-                        ));
+                match action {
+                    Some(SettingsAction::OpenKeys) => self.open_keys_modal(),
+                    Some(SettingsAction::OpenModelPicker) => self.open_model_picker(),
+                    Some(SettingsAction::OpenThemePicker) => {
+                        self.modals.theme_picker.open_with(&self.theme)
                     }
-                    Err(e) => {
-                        self.set_notice(format!("Ошибка сохранения настроек: {e}"));
-                    }
+                    _ => self.set_notice("Настройки сохранены"),
                 }
             }
             KeyCode::Tab if is_press => {
@@ -110,18 +96,15 @@ impl App {
                 let prev = self.modals.settings_modal.active_tab.prev();
                 self.modals.settings_modal.set_tab(prev);
             }
-            KeyCode::Char('1') if is_press => {
-                self.modals.settings_modal.set_tab(SettingsTab::Startup)
-            }
-            KeyCode::Char('2') if is_press => self
+            KeyCode::Char(c @ '1'..='6') if is_press => self
                 .modals
                 .settings_modal
-                .set_tab(SettingsTab::Orchestrator),
-            KeyCode::Char('3') if is_press => {
-                self.modals.settings_modal.set_tab(SettingsTab::Interface)
-            }
-            KeyCode::Char('4') if is_press => {
-                self.modals.settings_modal.set_tab(SettingsTab::System)
+                .set_tab(SettingsTab::ALL[c as usize - '1' as usize]),
+            KeyCode::Delete if is_press => {
+                self.modals
+                    .settings_modal
+                    .reset_selected(&mut self.base_config);
+                self.reload_project_config(false);
             }
             KeyCode::Up | KeyCode::Char('k' | 'л') => self.modals.settings_modal.move_up(),
             KeyCode::Down | KeyCode::Char('j' | 'о') => self.modals.settings_modal.move_down(),
@@ -143,7 +126,11 @@ impl App {
                     .start_text_edit(&self.base_config);
             }
             KeyCode::Char('r' | 'к') if is_press => {
-                self.base_config = AppConfig::default();
+                let custom = std::mem::take(&mut self.base_config.custom_keybinds);
+                self.base_config = AppConfig {
+                    custom_keybinds: custom,
+                    ..AppConfig::default()
+                };
                 self.reload_project_config(false);
                 self.set_notice("Настройки сброшены к значениям по умолчанию");
             }

@@ -9,37 +9,52 @@ pub enum SettingsTab {
     Orchestrator,
     Interface,
     System,
+    Controls,
+    Privacy,
 }
-
 impl SettingsTab {
-    pub fn next(&self) -> Self {
-        match self {
-            Self::Startup => Self::Orchestrator,
-            Self::Orchestrator => Self::Interface,
-            Self::Interface => Self::System,
-            Self::System => Self::Startup,
-        }
+    pub const ALL: [Self; 6] = [
+        Self::Startup,
+        Self::Orchestrator,
+        Self::Interface,
+        Self::System,
+        Self::Controls,
+        Self::Privacy,
+    ];
+    pub fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|&t| t == self)
+            .unwrap_or_default()
     }
-
-    pub fn prev(&self) -> Self {
+    pub fn next(self) -> Self {
+        Self::ALL[(self.index() + 1) % Self::ALL.len()]
+    }
+    pub fn prev(self) -> Self {
+        Self::ALL[(self.index() + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Startup => Self::System,
-            Self::Orchestrator => Self::Startup,
-            Self::Interface => Self::Orchestrator,
-            Self::System => Self::Interface,
+            Self::Startup => "Основные",
+            Self::Orchestrator => "Оркестрация",
+            Self::Interface => "Интерфейс",
+            Self::System => "Система",
+            Self::Controls => "Управление",
+            Self::Privacy => "Приватность",
         }
     }
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsAction {
     OpenModelPicker,
     OpenThemePicker,
     EditText,
+    OpenKeys,
 }
 
 #[derive(Debug, Default)]
 pub struct SettingsModalState {
+    pub binaries: [bool; 2],
     pub open: bool,
     pub active_tab: SettingsTab,
     pub selected: usize,
@@ -51,6 +66,10 @@ pub struct SettingsModalState {
 impl SettingsModalState {
     pub fn open_with(&mut self, current: &AppConfig) {
         self.open = true;
+        self.binaries = [
+            AppConfig::binary_exists(&current.agy_bin),
+            AppConfig::binary_exists(&current.codex_bin),
+        ];
         self.active_tab = SettingsTab::Startup;
         self.selected = 0;
         self.original = Some(current.clone());
@@ -60,15 +79,18 @@ impl SettingsModalState {
 
     pub fn item_count(tab: SettingsTab) -> usize {
         match tab {
-            SettingsTab::Startup => 10,
+            SettingsTab::Startup => 8,
             SettingsTab::Orchestrator => 5,
-            SettingsTab::Interface => 10,
+            SettingsTab::Interface => 7,
+            SettingsTab::Controls => 3,
+            SettingsTab::Privacy => 3,
             SettingsTab::System => 6,
         }
     }
 
     pub fn set_tab(&mut self, tab: SettingsTab) {
         self.active_tab = tab;
+        self.selected = 0;
         self.editing_text = false;
         self.text_buf.clear();
         let len = Self::item_count(tab);
@@ -98,7 +120,8 @@ impl SettingsModalState {
     pub fn selected_action(&self) -> Option<SettingsAction> {
         match (self.active_tab, self.selected) {
             (SettingsTab::Orchestrator, 4) => Some(SettingsAction::OpenModelPicker),
-            (SettingsTab::Interface, 9) => Some(SettingsAction::OpenThemePicker),
+            (SettingsTab::Interface, 6) => Some(SettingsAction::OpenThemePicker),
+            (SettingsTab::Controls, 2) => Some(SettingsAction::OpenKeys),
             (SettingsTab::System, 0 | 1 | 5) => Some(SettingsAction::EditText),
             _ => None,
         }
@@ -137,6 +160,10 @@ impl SettingsModalState {
             (SettingsTab::System, 5) => cfg.bash_shell = val,
             _ => return false,
         }
+        self.binaries = [
+            AppConfig::binary_exists(&cfg.agy_bin),
+            AppConfig::binary_exists(&cfg.codex_bin),
+        ];
         self.editing_text = false;
         self.text_buf.clear();
         true
@@ -155,18 +182,18 @@ impl SettingsModalState {
                         cfg.default_safety_mode.next().next()
                     };
                 }
-                4 => cfg.reset_safety_on_new_chat = !cfg.reset_safety_on_new_chat,
-                5 => cfg.default_orch_direction = cfg.default_orch_direction.toggle(),
-                6 => cfg.default_chat_scope = cfg.default_chat_scope.toggle(),
-                7 => {
+
+                4 => cfg.default_orch_direction = cfg.default_orch_direction.toggle(),
+                5 => cfg.default_chat_scope = cfg.default_chat_scope.toggle(),
+                6 => {
                     cfg.default_chat_filter = if forward {
                         cfg.default_chat_filter.next()
                     } else {
                         cfg.default_chat_filter.prev()
                     };
                 }
-                8 => cfg.persist_input_history = !cfg.persist_input_history,
-                9 => cfg.busy_send_mode = cfg.busy_send_mode.toggle(),
+
+                7 => cfg.busy_send_mode = cfg.busy_send_mode.toggle(),
                 _ => {}
             },
             SettingsTab::Orchestrator => match self.selected {
@@ -190,7 +217,10 @@ impl SettingsModalState {
                 _ => {}
             },
             SettingsTab::Interface => match self.selected {
-                0 => cfg.default_show_tool_details = !cfg.default_show_tool_details,
+                0 => {
+                    let m = cfg.display_mode().next();
+                    cfg.set_display_mode(if forward { m } else { m.next() });
+                }
                 1 => cfg.tasks_behavior = cfg.tasks_behavior.cycle(forward),
                 2 => cfg.smooth_scroll = !cfg.smooth_scroll,
                 3 => {
@@ -205,10 +235,18 @@ impl SettingsModalState {
                     }
                 }
                 4 => cfg.show_response_stats = !cfg.show_response_stats,
-                5 => cfg.link_click_mode = cfg.link_click_mode.cycle(forward),
-                6 => cfg.auto_copy_selection = !cfg.auto_copy_selection,
-                7 => cfg.keymap_profile = cfg.keymap_profile.cycle(forward),
-                8 => cfg.compact_ui = !cfg.compact_ui,
+                5 => cfg.default_show_tool_details = !cfg.default_show_tool_details,
+                _ => {}
+            },
+            SettingsTab::Privacy => match self.selected {
+                0 => cfg.persist_input_history = !cfg.persist_input_history,
+                1 => cfg.auto_copy_selection = !cfg.auto_copy_selection,
+                2 => cfg.reset_safety_on_new_chat = !cfg.reset_safety_on_new_chat,
+                _ => {}
+            },
+            SettingsTab::Controls => match self.selected {
+                0 => cfg.keymap_profile = cfg.keymap_profile.cycle(forward),
+                1 => cfg.link_click_mode = cfg.link_click_mode.cycle(forward),
                 _ => {}
             },
             SettingsTab::System => match self.selected {

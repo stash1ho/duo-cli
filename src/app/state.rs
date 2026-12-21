@@ -228,6 +228,7 @@ impl AgentRuntimeState {
 
 #[derive(Default)]
 pub(super) struct ViewportState {
+    pub(super) hits: crate::ui::components::Hits,
     pub(super) rendered_links: Vec<ScreenLink>,
     pub(super) copy_blocks: Vec<ScreenCopyBlock>,
     pub(super) dot_anchors: Vec<ScreenDotAnchor>,
@@ -363,6 +364,7 @@ impl NoticeState {
 }
 
 pub(super) struct ModalState {
+    pub(super) confirmation: Option<crate::ui::Confirmation>,
     pub(super) active_plan_confirm: Option<ActivePlanConfirmOverlay>,
     pub(super) active_permission: Option<ActivePermissionOverlay>,
     pub(super) active_question: Option<ActiveQuestionOverlay>,
@@ -379,7 +381,8 @@ pub(super) struct ModalState {
 
 impl ModalState {
     pub(super) fn any_modal_open(&self) -> bool {
-        self.chat_list.open
+        self.confirmation.is_some()
+            || self.chat_list.open
             || self.model_picker.open
             || self.usage_modal.open
             || self.theme_picker.open
@@ -575,6 +578,7 @@ impl App {
             agent: AgentRuntimeState::default(),
             spinner_tick: 0,
             modals: ModalState {
+                confirmation: None,
                 active_plan_confirm: None,
                 active_permission: None,
                 active_question: None,
@@ -738,6 +742,7 @@ impl App {
             agent: AgentRuntimeState::default(),
             spinner_tick: 0,
             modals: ModalState {
+                confirmation: None,
                 active_plan_confirm: None,
                 active_permission: None,
                 active_question: None,
@@ -828,6 +833,7 @@ impl App {
         self.modals.chat_list.open = true;
         self.modals.chat_list.loading = false;
         self.modals.chat_list.items = items;
+        self.modals.chat_list.reindex();
         self.modals.chat_list.selected = 0;
     }
 

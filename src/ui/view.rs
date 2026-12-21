@@ -57,6 +57,7 @@ pub struct InputRowMap {
 
 #[derive(Debug, Default)]
 pub struct FeedRenderResult {
+    pub hits: super::components::Hits,
     pub max_scroll: usize,
     pub links: Vec<ScreenLink>,
     pub copy_blocks: Vec<ScreenCopyBlock>,
@@ -107,6 +108,7 @@ pub struct PlanConfirmOverlayView<'a> {
 }
 
 pub struct UiView<'a> {
+    pub confirmation: Option<super::Confirmation>,
     pub thread: &'a DuoThread,
     pub thread_rev: Option<u64>,
     pub mode: ChatMode,
@@ -156,7 +158,8 @@ pub struct UiView<'a> {
 
 impl UiView<'_> {
     pub fn any_modal_open(&self) -> bool {
-        self.chat_list.open
+        self.confirmation.is_some()
+            || self.chat_list.open
             || self.model_picker.open
             || self.usage_modal.open
             || self.theme_picker.open

@@ -1,6 +1,6 @@
 use crate::actions::{
-    default_bindings, effective_primary_key, format_key_stroke, fuzzy_score_action, is_customized,
-    ActionId, BindingConflict, KeyStroke, ACTIONS,
+    effective_all_keys, effective_primary_key, format_key_stroke, fuzzy_score_action,
+    is_customized, ActionId, BindingConflict, KeyStroke, ACTIONS,
 };
 use crate::config::{AppConfig, KeymapProfile};
 use crate::theme::Theme;
@@ -64,10 +64,6 @@ pub struct KeysModalState {
 
 const GUIDE_ITEMS: &[(&str, &str)] = &[
     (
-        "Ctrl+P / Alt+P",
-        "Открыть палитру всех команд (EN/RU поиск)",
-    ),
-    (
         "Esc",
         "Шаг назад: выделение → поиск → генерация → Bash → очередь",
     ),
@@ -76,17 +72,23 @@ const GUIDE_ITEMS: &[(&str, &str)] = &[
         "Копировать выделение; закрыть окно; стоп; 2× — выход",
     ),
     ("Ctrl+Q / F10", "Немедленный выход с сохранением истории"),
-    (
-        "Enter / Alt+Enter",
-        "Отправить запрос / перевод строки (также Shift+Enter, Ctrl+J)",
-    ),
-    ("Ctrl+A / Ctrl+E", "В начало / конец строки ввода"),
-    ("Ctrl+W / Alt+Backspace", "Удалить слово слева"),
-    ("Alt+B / Alt+F", "Переход по словам влево / вправо (EN/RU)"),
-    ("Ctrl+U / Ctrl+K", "Удалить до начала / до конца строки"),
-    ("Ctrl+X", "Вырезать выделение; если нет — очистить вложения"),
+    ("Enter", "Отправить запрос"),
+    ("Alt+Enter / Shift+Enter", "Перевод строки"),
+    ("Ctrl+J", "Перевод строки"),
+    ("Ctrl+A", "В начало строки ввода"),
+    ("Ctrl+E", "В конец строки ввода"),
+    ("Ctrl+W", "Удалить слово слева"),
+    ("Alt+Backspace", "Удалить слово слева"),
+    ("Alt+B", "Слово влево"),
+    ("Alt+F", "Слово вправо"),
+    ("Ctrl+U", "Удалить до начала строки"),
+    ("Ctrl+K", "Удалить до конца строки"),
+    ("Ctrl+X", "Вырезать выделенный текст"),
     ("PgUp / PgDn / Ctrl+↑↓", "Прокрутка ленты сообщений"),
-    ("Alt+J / K / G / Shift+G", "Прокрутка в профиле VimLite"),
+    ("Alt+J", "Прокрутка вниз в VimLite"),
+    ("Alt+K", "Прокрутка вверх в VimLite"),
+    ("Alt+G", "В начало ленты в VimLite"),
+    ("Alt+Shift+G", "В конец ленты в VimLite"),
     ("!", "Быстрый вход в режим BASH на пустой строке ввода"),
     ("?", "Открыть это меню клавиш на пустой строке ввода"),
     ("/ и @", "Автодополнение slash-команд и путей к файлам"),
@@ -95,6 +97,19 @@ const GUIDE_ITEMS: &[(&str, &str)] = &[
         "Единое подтверждение/отмена (чаты, разрешения, планы)",
     ),
 ];
+
+// Keep row counts stable while a user changes bindings in another tab.
+// Ctrl+X with a selection has priority over the registry.
+fn guide_label<'a>(key: &'a str, cfg: &AppConfig) -> &'a str {
+    if key != "Ctrl+X"
+        && crate::actions::parse_key_combo(key)
+            .is_some_and(|k| crate::actions::custom_owner(k, &cfg.custom_keybinds).is_some())
+    {
+        "Переназначено"
+    } else {
+        key
+    }
+}
 
 impl KeysModalState {
     pub fn open_with(&mut self, cfg: &AppConfig) {
@@ -330,7 +345,19 @@ pub fn render_keys_modal(f: &mut Frame, state: &KeysModalState, cfg: &AppConfig,
                 filter_span,
             ])]
         };
-        f.render_widget(Paragraph::new(banner_lines), chunks[1]);
+        if state.searching || (!state.capturing && state.pending_conflict.is_none()) {
+            super::components::search(
+                f,
+                super::components::row(chunks[1], 0),
+                "/",
+                &state.search_query,
+                "Поиск действия",
+                state.searching,
+                theme,
+            );
+        } else {
+            f.render_widget(Paragraph::new(banner_lines), chunks[1]);
+        }
     }
 
     let visible_h = chunks[2].height as usize;
@@ -356,16 +383,20 @@ pub fn render_keys_modal(f: &mut Frame, state: &KeysModalState, cfg: &AppConfig,
                     let spec = id.spec();
                     let is_sel = idx == sel;
                     let custom = is_customized(*id, &cfg.custom_keybinds);
-                    let eff = effective_primary_key(*id, cfg.keymap_profile, &cfg.custom_keybinds)
-                        .unwrap_or_else(|| "—".to_string());
+                    let keys = effective_all_keys(*id, cfg.keymap_profile, &cfg.custom_keybinds);
+                    let eff = if keys.is_empty() {
+                        "—".to_string()
+                    } else {
+                        keys.join(" / ")
+                    };
                     let bg = if is_sel {
-                        theme.c(&theme.hover_bg)
+                        theme.c(&theme.selection_bg)
                     } else {
                         theme.c(&theme.surface)
                     };
                     let key_label = if custom { format!("{eff} *") } else { eff };
                     let right_w = key_label.width() + 3;
-                    let cat_raw = format!("[{}]", spec.category.short_label());
+                    let cat_raw = spec.category.short_label().to_owned();
                     let cat_pad = 8usize.saturating_sub(cat_raw.width());
                     let cat_str = format!("{cat_raw}{}", " ".repeat(cat_pad));
                     let slash_str = spec.slash_command.unwrap_or("");
@@ -456,6 +487,7 @@ pub fn render_keys_modal(f: &mut Frame, state: &KeysModalState, cfg: &AppConfig,
             .skip(state.scroll)
             .take(visible_h)
             .map(|(k, desc)| {
+                let k = guide_label(k, cfg);
                 let desc_cap = body_w.saturating_sub(26);
                 Line::from(vec![
                     Span::styled(
@@ -481,36 +513,15 @@ pub fn render_keys_modal(f: &mut Frame, state: &KeysModalState, cfg: &AppConfig,
             "Enter: заменить конфликт · Esc: отменить"
         }
         KeysTab::Actions if state.capturing => "Нажмите новое сочетание · Esc: отменить",
-        KeysTab::Actions => {
-            "Enter: назначить · Del: сброс · p: профиль · r: сброс всех · /: поиск · Tab: вкладки · Esc"
-        }
+        KeysTab::Actions => "Enter Назначить   / Поиск   p Профиль   Del Сброс   r Все   Esc Назад",
         KeysTab::Commands | KeysTab::Guide => {
             "↑/↓/PgUp/PgDn: прокрутка · 1-3/Tab: вкладки · q/Esc: закрыть"
         }
     };
-    let footer_extra = if state.active_tab == KeysTab::Actions {
-        if let Some(id) = state.selected_action(cfg) {
-            let defs = default_bindings(id, cfg.keymap_profile);
-            if !defs.is_empty()
-                && body_w >= 88
-                && !state.capturing
-                && state.pending_conflict.is_none()
-            {
-                format!("{hint}  [по умолч.: {}]", defs.join(" / "))
-            } else {
-                hint.to_string()
-            }
-        } else {
-            hint.to_string()
-        }
-    } else {
-        hint.to_string()
-    };
-
     f.render_widget(
         Paragraph::new(vec![
             hairline(chunks[3].width, theme),
-            footer_line(&footer_extra, chunks[3].width, theme),
+            footer_line(hint, chunks[3].width, theme),
         ]),
         chunks[3],
     );
@@ -519,6 +530,14 @@ pub fn render_keys_modal(f: &mut Frame, state: &KeysModalState, cfg: &AppConfig,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guide_hides_displaced_editor_bindings() {
+        let mut cfg = AppConfig::default();
+        cfg.custom_keybinds.insert("diff".into(), "Ctrl+A".into());
+        assert_eq!(guide_label("Ctrl+A", &cfg), "Переназначено");
+        assert_eq!(guide_label("Ctrl+E", &cfg), "Ctrl+E");
+    }
 
     #[test]
     fn test_keys_modal_scroll_clamping() {

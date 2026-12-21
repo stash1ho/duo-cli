@@ -110,6 +110,7 @@ pub(in crate::ui) fn render_chat_feed(
     links::hover(f, view, modal_open, &screen_links, &screen_copy_blocks);
     let osc8_runs = links::capture_osc8(f, &screen_links);
     FeedRenderResult {
+        hits: Vec::new(),
         max_scroll,
         links: screen_links,
         copy_blocks: screen_copy_blocks,

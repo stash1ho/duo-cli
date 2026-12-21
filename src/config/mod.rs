@@ -12,6 +12,30 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DisplayMode {
+    Standard,
+    Minimal,
+    Focus,
+}
+impl DisplayMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Standard => Self::Minimal,
+            Self::Minimal => Self::Focus,
+            Self::Focus => Self::Standard,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::Minimal => "Minimal",
+            Self::Focus => "Focus",
+        }
+    }
+}
+
 /// Persistent application settings stored in `~/.config/duo/config.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -66,6 +90,8 @@ pub struct AppConfig {
     pub keymap_profile: KeymapProfile,
     pub custom_keybinds: HashMap<String, String>,
     pub compact_ui: bool,
+    #[serde(default)]
+    pub display_mode: Option<DisplayMode>,
 }
 
 impl Default for AppConfig {
@@ -134,11 +160,23 @@ impl Default for AppConfig {
             keymap_profile: KeymapProfile::Standard,
             custom_keybinds: HashMap::new(),
             compact_ui: false,
+            display_mode: Some(DisplayMode::Standard),
         }
     }
 }
 
 impl AppConfig {
+    pub fn display_mode(&self) -> DisplayMode {
+        self.display_mode.unwrap_or(if self.compact_ui {
+            DisplayMode::Focus
+        } else {
+            DisplayMode::Standard
+        })
+    }
+    pub fn set_display_mode(&mut self, mode: DisplayMode) {
+        self.display_mode = Some(mode);
+        self.compact_ui = mode == DisplayMode::Focus;
+    }
     pub fn with_project_overrides(&self, proj: &ProjectConfig) -> Self {
         let mut out = self.clone();
         if let Some(m) = proj.default_mode {

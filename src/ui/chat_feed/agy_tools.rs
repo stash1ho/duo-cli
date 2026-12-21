@@ -128,25 +128,25 @@ impl FeedLines {
             }
             let mut parts = Vec::new();
             if reads > 0 {
-                parts.push(format!("{reads} reads"));
+                parts.push(format!("чтение · {reads}"));
             }
             if edits > 0 {
-                parts.push(format!("{edits} edits"));
+                parts.push(format!("правки · {edits}"));
             }
             if commands > 0 {
-                parts.push(format!("{commands} commands"));
+                parts.push(format!("команды · {commands}"));
             }
             if other > 0 {
-                parts.push(format!("{other} tools"));
+                parts.push(format!("прочие · {other}"));
             }
             if failed > 0 {
-                parts.push(format!("{failed} failed"));
+                parts.push(format!("ошибки · {failed}"));
             }
             let summary = if parts.is_empty() {
-                format!("… {total_hidden} more actions … (Ctrl+T)")
+                format!("… {total_hidden} действий … (/tools)")
             } else {
                 format!(
-                    "… {total_hidden} more actions ({}) … (Ctrl+T)",
+                    "… {total_hidden} действий ({}) … (/tools)",
                     parts.join(", ")
                 )
             };
@@ -182,38 +182,17 @@ fn grouped_row(
     } = *animation;
     let count = run.len();
     let verb = match (cat, run_status == ToolStatus::Running) {
-        (ToolCategory::Explore, true) => "Exploring",
-        (ToolCategory::Explore, false) => "Explored",
-        (ToolCategory::Command, true) => "Running",
-        (ToolCategory::Command, false) => "Ran",
-        (ToolCategory::Edit, true) => "Editing",
-        (ToolCategory::Edit, false) => "Edited",
-        (_, true) => "Running",
-        (_, false) => "Actions",
+        (ToolCategory::Explore, true) => "Чтение",
+        (ToolCategory::Explore, false) => "Прочитано",
+        (ToolCategory::Edit, true) => "Правка",
+        (ToolCategory::Edit, false) => "Изменено",
+        (_, true) => "Запуск",
+        (_, false) => "Выполнено",
     };
-    let unit = match cat {
-        ToolCategory::Explore => {
-            if count == 1 {
-                "file"
-            } else {
-                "files"
-            }
-        }
-        ToolCategory::Command => {
-            if count == 1 {
-                "command"
-            } else {
-                "commands"
-            }
-        }
-        ToolCategory::Edit => {
-            if count == 1 {
-                "file"
-            } else {
-                "files"
-            }
-        }
-        _ => "",
+    let unit = if cat == ToolCategory::Command {
+        "команд"
+    } else {
+        "файлов"
     };
     let mut targets: Vec<String> = Vec::new();
     for r in run {
@@ -236,11 +215,7 @@ fn grouped_row(
             break;
         }
     }
-    let count_noun = if unit.is_empty() {
-        format!(" {count}")
-    } else {
-        format!(" {count} {unit}")
-    };
+    let count_noun = format!(" {unit} · {count}");
     let tail = if targets.is_empty() {
         String::new()
     } else {
@@ -380,7 +355,7 @@ fn single_row(
         }
     } else {
         let err_hint = if status == ToolStatus::Error {
-            " (Ctrl+T — детали)"
+            " (/tools — детали)"
         } else {
             ""
         };

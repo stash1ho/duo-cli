@@ -324,6 +324,9 @@ fn permission_overlay_handles_allow_deny_esc_digits_and_ignores_release() {
     // '2' -> 2nd option.
     let (p_dig, mut rx_dig) = mk_perm();
     app.modals.active_permission = Some(p_dig);
+    app.handle_key(KeyEvent::new(KeyCode::Char('0'), KeyModifiers::NONE));
+    assert!(app.modals.active_permission.is_some());
+    assert!(rx_dig.try_recv().is_err());
     app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
     assert_eq!(rx_dig.try_recv().ok().flatten().as_deref(), Some("deny"));
 

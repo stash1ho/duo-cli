@@ -271,6 +271,7 @@ mod tests {
             agent: AgentRuntimeState::default(),
             spinner_tick: 0,
             modals: ModalState {
+                confirmation: None,
                 active_plan_confirm: None,
                 active_permission: None,
                 active_question: None,

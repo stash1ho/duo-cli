@@ -1,336 +1,402 @@
-use super::SettingsAction;
-use super::{SettingsModalState, SettingsTab};
-use crate::config::AppConfig;
-use crate::theme::Theme;
-use crate::types::truncate_chars;
-use crate::types::ChatMode;
-use ratatui::layout::{Constraint, Direction, Layout};
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
-use ratatui::Frame;
+use super::{SettingsAction, SettingsModalState, SettingsTab};
+use crate::{
+    actions::{effective_primary_key, ActionId},
+    config::AppConfig,
+    theme::Theme,
+    ui::components::*,
+};
+use ratatui::{layout::Rect, style::Style, widgets::Paragraph, Frame};
+use SettingsTab::*;
 
-fn bool_str(v: bool) -> &'static str {
-    if v {
-        "Да"
-    } else {
-        "Нет"
+struct Parameter {
+    name: &'static str,
+    value: String,
+    help: &'static str,
+    enabled: Option<bool>,
+}
+fn choice(name: &'static str, value: impl ToString, help: &'static str) -> Parameter {
+    Parameter {
+        name,
+        value: value.to_string(),
+        help,
+        enabled: None,
+    }
+}
+fn toggle(name: &'static str, value: bool, help: &'static str) -> Parameter {
+    Parameter {
+        enabled: Some(value),
+        ..choice(name, if value { "● Вкл" } else { "○ Выкл" }, help)
     }
 }
 
-fn on_off_str(v: bool) -> &'static str {
-    if v {
-        "Вкл"
-    } else {
-        "Выкл"
+fn parameters(tab: SettingsTab, c: &AppConfig, t: &Theme) -> Vec<Parameter> {
+    let key = |id| {
+        effective_primary_key(id, c.keymap_profile, &c.custom_keybinds)
+            .unwrap_or_else(|| "—".into())
+    };
+    match tab {
+        Startup => vec![
+            choice(
+                "При запуске",
+                c.startup_action.label(),
+                "Открыть новый чат, последний в папке или историю.",
+            ),
+            choice(
+                "Начальный агент",
+                if c.remember_last_mode {
+                    "Последний"
+                } else {
+                    c.default_mode.label()
+                },
+                "Gemini, GPT, Orch или последний использованный режим.",
+            ),
+            choice(
+                "Новый чат",
+                c.new_chat_mode.label(),
+                "Начальный агент, текущий, Gemini, GPT или Orch.",
+            ),
+            choice(
+                "Защита",
+                c.default_safety_mode.label(),
+                "Plan — план, Safe — запрос разрешения, Auto — автоматическое выполнение.",
+            ),
+            choice(
+                "Порядок агентов",
+                c.default_orch_direction.label(),
+                "Первый агент планирует и проверяет, второй выполняет.",
+            ),
+            choice(
+                "История",
+                c.default_chat_scope.label(),
+                "Искать чаты в текущей папке или во всех папках.",
+            ),
+            choice(
+                "Фильтр истории",
+                c.default_chat_filter.label(),
+                "При открытии показывать все чаты, MIX, Gemini или GPT.",
+            ),
+            choice(
+                "Во время ответа",
+                c.busy_send_mode.short_label(),
+                "Поставить сообщение в очередь или отправить сразу.",
+            ),
+        ],
+        Orchestrator => vec![
+            toggle(
+                "Подтверждать план",
+                c.confirm_orch_plan,
+                "Запрашивать одобрение перед началом исполнения.",
+            ),
+            choice(
+                "Итерации",
+                c.max_orch_iterations,
+                "Предел циклов исполнения и ревью от 1 до 10.",
+            ),
+            toggle(
+                "Передавать контекст",
+                c.handoff_enabled,
+                "Добавлять предыдущие сообщения при смене агента.",
+            ),
+            choice(
+                "Объём контекста",
+                c.handoff_max_messages,
+                "Передавать 4, 8, 12, 20 или 30 последних сообщений.",
+            ),
+            choice(
+                "Модели",
+                format!("{}  /model", key(ActionId::OpenModels)),
+                "Enter сохранит настройки и откроет модели и уровни рассуждения.",
+            ),
+        ],
+        Interface => vec![
+            choice(
+                "Режим интерфейса",
+                c.display_mode().label(),
+                "Standard — все панели, Minimal — без подсказок, Focus — также без шапки.",
+            ),
+            choice(
+                "Панель задач",
+                c.tasks_behavior.label(),
+                "Развернуть, свернуть или скрывать после ответа.",
+            ),
+            toggle(
+                "Плавная прокрутка",
+                c.smooth_scroll,
+                "Плавно перемещать ленту при прокрутке.",
+            ),
+            choice(
+                "Шаг колеса",
+                format!("{} стр.", c.scroll_lines_per_tick),
+                "Прокрутить от 1 до 8 строк за шаг колеса мыши.",
+            ),
+            toggle(
+                "Статистика",
+                c.show_response_stats,
+                "Показывать время и скорость под ответом.",
+            ),
+            toggle(
+                "Детали инструментов",
+                c.default_show_tool_details,
+                "Разворачивать шаги инструментов при открытии.",
+            ),
+            choice(
+                "Тема",
+                &t.name,
+                "Enter сохранит настройки и откроет редактор темы.",
+            ),
+        ],
+        System => vec![
+            choice(
+                "Путь к agy",
+                &c.agy_bin,
+                "Enter — изменить путь к программе agy.",
+            ),
+            choice(
+                "Путь к codex",
+                &c.codex_bin,
+                "Enter — изменить путь к программе codex.",
+            ),
+            choice(
+                "Долгий ответ",
+                format!("{} с", c.notify_on_long_turn_secs),
+                "Уведомление через 10, 20, 30, 60 с или 0 для отключения.",
+            ),
+            toggle(
+                "Запрос ввода",
+                c.notify_on_prompt_overlay,
+                "Уведомлять, если агент ожидает ответа.",
+            ),
+            choice(
+                "Вывод Bash",
+                format!("{} КБ", c.bash_max_output_kb),
+                "Лимит вывода команды в КБ — 32, 64, 128, 256 или 512.",
+            ),
+            choice(
+                "Оболочка",
+                &c.bash_shell,
+                "bash, sh, zsh, $SHELL или Enter для ввода пути.",
+            ),
+        ],
+        Controls => vec![
+            choice(
+                "Профиль клавиш",
+                c.keymap_profile.short_label(),
+                "Standard, Readline или VimLite. Свои назначения сохраняются.",
+            ),
+            choice(
+                "Открывать ссылки",
+                c.link_click_mode.label(),
+                "Обычный клик или клик с зажатой клавишей Ctrl.",
+            ),
+            choice(
+                "Назначения",
+                format!("{}  /keys", key(ActionId::OpenKeys)),
+                "Enter сохранит настройки и откроет редактор клавиш.",
+            ),
+        ],
+        Privacy => vec![
+            toggle(
+                "История ввода",
+                c.persist_input_history,
+                "Сохранять введённые запросы между запусками Duo.",
+            ),
+            toggle(
+                "Автокопирование",
+                c.auto_copy_selection,
+                "Отправлять выделенный мышью текст в системный буфер обмена.",
+            ),
+            toggle(
+                "Сброс защиты",
+                c.reset_safety_on_new_chat,
+                "Возвращать защиту по умолчанию в новом чате.",
+            ),
+        ],
+    }
+}
+impl SettingsModalState {
+    pub fn reset_selected(&self, c: &mut AppConfig) {
+        let d = AppConfig::default();
+        match (self.active_tab, self.selected) {
+            (Startup, 0) => c.startup_action = d.startup_action,
+            (Startup, 1) => {
+                c.default_mode = d.default_mode;
+                c.remember_last_mode = d.remember_last_mode;
+            }
+            (Startup, 2) => c.new_chat_mode = d.new_chat_mode,
+            (Startup, 3) => c.default_safety_mode = d.default_safety_mode,
+            (Startup, 4) => c.default_orch_direction = d.default_orch_direction,
+            (Startup, 5) => c.default_chat_scope = d.default_chat_scope,
+            (Startup, 6) => c.default_chat_filter = d.default_chat_filter,
+            (Startup, 7) => c.busy_send_mode = d.busy_send_mode,
+            (Orchestrator, 0) => c.confirm_orch_plan = d.confirm_orch_plan,
+            (Orchestrator, 1) => c.max_orch_iterations = d.max_orch_iterations,
+            (Orchestrator, 2) => c.handoff_enabled = d.handoff_enabled,
+            (Orchestrator, 3) => c.handoff_max_messages = d.handoff_max_messages,
+            (Interface, 0) => c.set_display_mode(d.display_mode()),
+            (Interface, 1) => c.tasks_behavior = d.tasks_behavior,
+            (Interface, 2) => c.smooth_scroll = d.smooth_scroll,
+            (Interface, 3) => c.scroll_lines_per_tick = d.scroll_lines_per_tick,
+            (Interface, 4) => c.show_response_stats = d.show_response_stats,
+            (Interface, 5) => c.default_show_tool_details = d.default_show_tool_details,
+            (System, 0) => c.agy_bin = d.agy_bin,
+            (System, 1) => c.codex_bin = d.codex_bin,
+            (System, 2) => c.notify_on_long_turn_secs = d.notify_on_long_turn_secs,
+            (System, 3) => c.notify_on_prompt_overlay = d.notify_on_prompt_overlay,
+            (System, 4) => c.bash_max_output_kb = d.bash_max_output_kb,
+            (System, 5) => c.bash_shell = d.bash_shell,
+            (Controls, 0) => c.keymap_profile = d.keymap_profile,
+            (Controls, 1) => c.link_click_mode = d.link_click_mode,
+            (Privacy, 0) => c.persist_input_history = d.persist_input_history,
+            (Privacy, 1) => c.auto_copy_selection = d.auto_copy_selection,
+            (Privacy, 2) => c.reset_safety_on_new_chat = d.reset_safety_on_new_chat,
+            _ => {}
+        }
     }
 }
 
 pub fn render_settings_modal(
     f: &mut Frame,
-    state: &SettingsModalState,
-    cfg: &AppConfig,
-    theme: &Theme,
+    s: &SettingsModalState,
+    c: &AppConfig,
+    t: &Theme,
+    hits: &mut Hits,
 ) {
-    let area = crate::ui::chrome::modal_rect(f.area(), 82, 76, 54, 16, 114, 30);
-    f.render_widget(Clear, area);
-
-    let block = crate::ui::chrome::modal_block(
-        "Настройки duo (~/.config/duo/config.toml)".to_string(),
-        theme,
-    );
-
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    if inner.height < 6 || inner.width < 28 {
+    let mut params = parameters(s.active_tab, c, t);
+    if s.active_tab == System {
+        for (item, found) in params.iter_mut().zip(s.binaries) {
+            if !found {
+                item.help = "Программа не найдена. Enter — изменить путь.";
+            }
+        }
+    }
+    let wide = f.area().width >= 100 && f.area().height >= 20;
+    let n = if wide {
+        params.len().max(6)
+    } else {
+        params.len()
+    };
+    let r = window(f, "Настройки", 98, n as u16 + if wide { 9 } else { 8 }, t);
+    if r.height < 5 || r.width < 12 {
         return;
     }
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(2),
-            Constraint::Min(3),
-            Constraint::Length(2),
-        ])
-        .split(inner);
-
-    let tabs = [
-        (state.active_tab == SettingsTab::Startup, "1 Запуск и чаты"),
-        (
-            state.active_tab == SettingsTab::Orchestrator,
-            "2 Оркестратор",
-        ),
-        (state.active_tab == SettingsTab::Interface, "3 Интерфейс"),
-        (state.active_tab == SettingsTab::System, "4 Система"),
-    ];
-    f.render_widget(
-        Paragraph::new(vec![
-            crate::ui::chrome::tab_strip(&tabs, chunks[0].width, theme),
-            crate::ui::chrome::hairline(chunks[0].width, theme),
-        ]),
-        chunks[0],
-    );
-
-    let startup_mode_str = if cfg.remember_last_mode {
-        format!(
-            "Последний ({})",
-            match cfg.last_used_mode {
-                ChatMode::Gemini => "Gemini",
-                ChatMode::Gpt => "GPT",
-                ChatMode::Orch => "Orch",
-            }
-        )
-    } else {
-        match cfg.default_mode {
-            ChatMode::Gemini => "Gemini".to_string(),
-            ChatMode::Gpt => "GPT".to_string(),
-            ChatMode::Orch => "Orch".to_string(),
-        }
-    };
-
-    let rows: Vec<Line<'static>> = match state.active_tab {
-        SettingsTab::Startup => {
-            let items: [(&str, String); 10] = [
-                ("При запуске duo", cfg.startup_action.label().to_string()),
-                ("Режим при запуске", startup_mode_str),
-                (
-                    "Режим при новом чате (^N)",
-                    cfg.new_chat_mode.label().to_string(),
-                ),
-                (
-                    "Безопасность по умолчанию",
-                    cfg.default_safety_mode.label().to_string(),
-                ),
-                (
-                    "Сбрасывать защиту при ^N",
-                    bool_str(cfg.reset_safety_on_new_chat).to_string(),
-                ),
-                (
-                    "Направление оркестратора",
-                    cfg.default_orch_direction.label().to_string(),
-                ),
-                (
-                    "Область /chats по умолчанию",
-                    cfg.default_chat_scope.label().to_string(),
-                ),
-                (
-                    "Фильтр /chats по умолчанию",
-                    cfg.default_chat_filter.label().to_string(),
-                ),
-                (
-                    "Сохранять историю ввода ↑/↓",
-                    bool_str(cfg.persist_input_history).to_string(),
-                ),
-                (
-                    "Отправка во время ответа",
-                    cfg.busy_send_mode.label().to_string(),
-                ),
-            ];
-            render_kv_rows(&items, state.selected, chunks[1].width, theme)
-        }
-        SettingsTab::Orchestrator => {
-            let iter_str = format!("{}", cfg.max_orch_iterations);
-            let handoff_n = format!("{} сообщ.", cfg.handoff_max_messages);
-            let model_summary = format!(
-                "{} · {}  [Enter → /model]",
-                truncate_chars(&cfg.agy_model, 16),
-                truncate_chars(&cfg.codex_model, 14)
-            );
-            let items: [(&str, String); 5] = [
-                (
-                    "Подтверждение плана",
-                    bool_str(cfg.confirm_orch_plan).to_string(),
-                ),
-                ("Максимум итераций", iter_str),
-                (
-                    "Передача контекста (handoff)",
-                    on_off_str(cfg.handoff_enabled).to_string(),
-                ),
-                ("Лимит сообщений handoff", handoff_n),
-                ("Модели по умолчанию", model_summary),
-            ];
-            render_kv_rows(&items, state.selected, chunks[1].width, theme)
-        }
-        SettingsTab::Interface => {
-            let items: [(&str, String); 10] = [
-                (
-                    "Инструменты при открытии",
-                    if cfg.default_show_tool_details {
-                        "Развёрнуты"
-                    } else {
-                        "Свёрнуты"
-                    }
-                    .to_string(),
-                ),
-                (
-                    "Панель шагов (tasks)",
-                    cfg.tasks_behavior.label().to_string(),
-                ),
-                (
-                    "Плавная прокрутка чата",
-                    on_off_str(cfg.smooth_scroll).to_string(),
-                ),
-                (
-                    "Прокрутка колёсиком",
-                    format!("{} стр.", cfg.scroll_lines_per_tick),
-                ),
-                (
-                    "Статистика под ответом",
-                    if cfg.show_response_stats {
-                        "Показать"
-                    } else {
-                        "Скрыть"
-                    }
-                    .to_string(),
-                ),
-                ("Открытие ссылок", cfg.link_click_mode.label().to_string()),
-                (
-                    "Автокопирование выделения",
-                    on_off_str(cfg.auto_copy_selection).to_string(),
-                ),
-                (
-                    "Профиль хоткеев",
-                    cfg.keymap_profile.short_label().to_string(),
-                ),
-                (
-                    "Компактный интерфейс",
-                    on_off_str(cfg.compact_ui).to_string(),
-                ),
-                (
-                    "Оформление и тема",
-                    format!("{}  [Enter → /theme]", theme.name),
-                ),
-            ];
-            render_kv_rows(&items, state.selected, chunks[1].width, theme)
-        }
-        SettingsTab::System => {
-            let agy_badge = if AppConfig::binary_exists(&cfg.agy_bin) {
-                "✓"
-            } else {
-                "✗"
-            };
-            let codex_badge = if AppConfig::binary_exists(&cfg.codex_bin) {
-                "✓"
-            } else {
-                "✗"
-            };
-            let notify_str = if cfg.notify_on_long_turn_secs == 0 {
-                "Выкл".to_string()
-            } else {
-                format!("> {} с", cfg.notify_on_long_turn_secs)
-            };
-            let items: [(&str, String); 6] = [
-                (
-                    "Путь к agy",
-                    format!("[{agy_badge}] {}", truncate_chars(&cfg.agy_bin, 26)),
-                ),
-                (
-                    "Путь к codex",
-                    format!("[{codex_badge}] {}", truncate_chars(&cfg.codex_bin, 26)),
-                ),
-                ("Уведомление долгого ответа", notify_str),
-                (
-                    "Сигнал при запросе ввода",
-                    on_off_str(cfg.notify_on_prompt_overlay).to_string(),
-                ),
-                (
-                    "Лимит вывода ! bash",
-                    format!("{} КБ", cfg.bash_max_output_kb),
-                ),
-                ("Оболочка ! bash (shell)", cfg.bash_shell.clone()),
-            ];
-            render_kv_rows(&items, state.selected, chunks[1].width, theme)
-        }
-    };
-
-    f.render_widget(Paragraph::new(rows), chunks[1]);
-
-    let footer_line = if state.editing_text {
-        Line::from(vec![
-            Span::styled(
-                " Значение: ",
-                Style::default()
-                    .fg(theme.c(&theme.accent))
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                format!("{}▏", state.text_buf),
-                Style::default().fg(theme.c(&theme.text)),
-            ),
-            Span::styled(
-                "   Enter — применить · Esc — отмена",
-                Style::default().fg(theme.c(&theme.muted)),
-            ),
-        ])
-    } else {
-        let hint = match state.selected_action() {
-            Some(SettingsAction::OpenModelPicker) => {
-                " Tab/1-4: раздел · ↑/↓: выбор · Enter: открыть /model · r: сброс · Esc: отмена"
-            }
-            Some(SettingsAction::OpenThemePicker) => {
-                " Tab/1-4: раздел · ↑/↓: выбор · Enter: открыть /theme · r: сброс · Esc: отмена"
-            }
-            Some(SettingsAction::EditText) => {
-                " Tab/1-4: раздел · e: изменить путь · ←/→: выбор · Enter: сохранить · r: сброс · Esc: отмена"
-            }
-            None => {
-                " Tab/1-4: раздел · ↑/↓: выбор · ←/→/Space: переключить · Enter: сохранить · r: сброс · Esc: отмена"
-            }
+    let dense = r.height < 9;
+    let start = if wide || dense { 1 } else { 2 };
+    let side = if wide { 22 } else { 0 };
+    let mut x = 0;
+    for (i, tab) in SettingsTab::ALL.into_iter().enumerate() {
+        let active = s.active_tab == tab;
+        let label = if !wide && r.width >= 72 {
+            [
+                "Основные",
+                "Оркестрация",
+                "Интерфейс",
+                "Система",
+                "Клавиши",
+                "Приватность",
+            ][i]
+                .to_owned()
+        } else if wide || active {
+            format!("{}  {}", i + 1, tab.label())
+        } else {
+            (i + 1).to_string()
         };
-        Line::from(Span::styled(
-            truncate_chars(hint, chunks[2].width as usize),
-            Style::default().fg(theme.c(&theme.muted)),
-        ))
-    };
-
-    f.render_widget(
-        Paragraph::new(vec![
-            Line::from(Span::styled(
-                "─".repeat(chunks[2].width as usize),
-                Style::default().fg(theme.c(&theme.border)),
-            )),
-            footer_line,
-        ]),
-        chunks[2],
+        let a = if wide {
+            cols(row(r, start + i as u16), 0, side - 3)
+        } else {
+            cols(row(r, 0), x, r.width)
+        };
+        x += token(f, a, &label, active, t, Hit::Tab(tab), hits) + u16::from(r.width > 76);
+    }
+    let body = Rect::new(
+        r.x + side,
+        r.y + start,
+        r.width - side,
+        r.height.saturating_sub(start + if dense { 2 } else { 5 }),
     );
-}
-
-fn render_kv_rows(
-    items: &[(&str, String)],
-    selected: usize,
-    width: u16,
-    theme: &Theme,
-) -> Vec<Line<'static>> {
-    items
+    let first = (s.selected + 1).saturating_sub(body.height as usize);
+    for (i, item) in params
         .iter()
         .enumerate()
-        .map(|(i, (label, val))| {
-            let is_sel = i == selected;
-            let bg = if is_sel {
-                theme.c(&theme.hover_bg)
-            } else {
-                theme.c(&theme.surface)
-            };
-            let lead = if is_sel { "▸ " } else { "  " };
-            let name_st = if is_sel {
-                Style::default()
-                    .fg(theme.c(&theme.accent))
-                    .bg(bg)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(theme.c(&theme.text)).bg(bg)
-            };
-            let label_col = format!("{label:<30}");
-            let val_col = format!("‹ {val} ›");
-            let used = 3 + label_col.chars().count() + val_col.chars().count();
-            let pad = (width as usize).saturating_sub(used);
-            Line::from(vec![
-                Span::styled(format!(" {lead}"), name_st),
-                Span::styled(label_col, name_st),
-                Span::styled(val_col, Style::default().fg(theme.c(&theme.text)).bg(bg)),
-                Span::styled(" ".repeat(pad), Style::default().bg(bg)),
-            ])
-        })
-        .collect()
+        .skip(first)
+        .take(body.height as usize)
+    {
+        let a = row(body, (i - first) as u16);
+        let style = selected(t, s.selected == i);
+        let w = a.width / 2;
+        f.render_widget(
+            Paragraph::new(format!(" {}", clip(item.name, w.saturating_sub(2)))).style(style),
+            a,
+        );
+        let value = clip(&item.value, w.saturating_sub(5));
+        let (value, fg) = match item.enabled {
+            Some(on) => (
+                format!("{value}  "),
+                if on { &t.ok_color } else { &t.muted },
+            ),
+            None => (
+                format!("‹ {value} › "),
+                if i == s.selected { &t.accent } else { &t.text },
+            ),
+        };
+        f.render_widget(
+            Paragraph::new(value)
+                .right_aligned()
+                .style(style.fg(t.c(fg))),
+            cols(a, w, a.width - w),
+        );
+        hits.push((a, Hit::Setting(i)));
+    }
+    let foot = row(r, r.height - 1);
+    if s.editing_text {
+        hits.clear();
+        search(
+            f,
+            row(r, r.height - 2),
+            "Значение",
+            &s.text_buf,
+            "Введите значение",
+            true,
+            t,
+        );
+        controls(
+            f,
+            foot,
+            &[("Enter Принять", Hit::Apply), ("Esc Отмена", Hit::Cancel)],
+            t,
+            hits,
+        );
+    } else {
+        if !dense {
+            f.render_widget(hairline(r.width, t), row(r, r.height - 4));
+            if let Some(item) = params.get(s.selected) {
+                let a = Rect::new(r.x + 1, r.bottom() - 3, r.width - 1, 2);
+                f.render_widget(
+                    Paragraph::new(item.help)
+                        .style(Style::default().fg(t.c(&t.muted)))
+                        .wrap(ratatui::widgets::Wrap { trim: true }),
+                    a,
+                );
+            }
+        }
+        let enter = match s.selected_action() {
+            None => "Enter Сохранить",
+            Some(SettingsAction::EditText) => "Enter Изменить",
+            _ => "Enter Открыть",
+        };
+        controls(
+            f,
+            foot,
+            &[(enter, Hit::Apply), ("Esc Отмена", Hit::Cancel)],
+            t,
+            hits,
+        );
+        if r.width > 48 {
+            f.render_widget(
+                Paragraph::new(clip("Tab Раздел   ← → Значение   Del Сброс", r.width - 30))
+                    .right_aligned()
+                    .style(Style::default().fg(t.c(&t.accent))),
+                cols(foot, 30, r.width),
+            );
+        }
+    }
 }

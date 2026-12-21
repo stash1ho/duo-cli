@@ -49,12 +49,22 @@ pub fn render_app(
         root,
     );
 
-    let header_height = if view.compact_ui || root.height < 16 || root.width < 32 {
+    let header_height = if view.config.display_mode() == crate::config::DisplayMode::Focus
+        || view.compact_ui
+        || root.height < 16
+        || root.width < 32
+    {
         0u16
     } else {
         1u16
     };
-    let hint_height = if view.compact_ui || root.height < 14 || root.width < 36 {
+    let hint_height = if view.config.display_mode() != crate::config::DisplayMode::Standard
+        || view.compact_ui
+        || view.any_modal_open()
+        || view.any_overlay_open()
+        || root.height < 14
+        || root.width < 36
+    {
         0u16
     } else {
         1u16
@@ -156,11 +166,6 @@ pub fn render_app(
             render_queued_prompt_bar(f, chunks[4], cnt, prev, view.theme);
         }
     }
-    if let Some(ref sr) = view.search {
-        if search_height > 0 {
-            render_search_bar(f, chunks[5], sr, view.theme);
-        }
-    }
     if attach_height > 0 {
         render_pending_images_bar(f, chunks[6], view.pending_images, view.theme);
     }
@@ -178,18 +183,22 @@ pub fn render_app(
             render_plan_confirm_overlay(f, chunks[7], pv, view.theme, border_type),
             InputRenderResult::default(),
         )
-    } else if view.search.as_ref().is_some_and(|s| s.typing) && search_height > 0 {
-        let ir = render_input_box(f, chunks[7], view, &input_layout, border_type);
-        let q_w = (view.search.as_ref().map(|s| s.query.width()).unwrap_or(0) as u16) + 9;
-        let cx = (chunks[5].x + q_w).min(chunks[5].x + chunks[5].width.saturating_sub(1));
-        let cy = chunks[5].y;
-        f.set_cursor_position((cx, cy));
-        (Some((cx, cy)), ir)
     } else {
         let ir = render_input_box(f, chunks[7], view, &input_layout, border_type);
         (ir.cursor_pos, ir)
     };
-    feed_res.cursor_pos = if modal_open { None } else { cursor_pos };
+    let search_cursor = if search_height > 0 {
+        view.search
+            .as_ref()
+            .and_then(|sr| render_search_bar(f, chunks[5], sr, view.theme))
+    } else {
+        None
+    };
+    feed_res.cursor_pos = if modal_open {
+        None
+    } else {
+        search_cursor.or(cursor_pos)
+    };
     feed_res.area = root;
     feed_res.input_rect = input_render.inner_rect;
     feed_res.input_rows = input_render.rows;
@@ -202,7 +211,20 @@ pub fn render_app(
         render_hint_bar(f, chunks[10], view);
     }
 
-    if view.command_palette.open {
+    if modal_open {
+        feed_res.osc8_runs.clear();
+        // Keep context visible while de-emphasising the feed behind the dialog.
+        let shade = view.theme.c(&view.theme.border);
+        for cell in f.buffer_mut().content.iter_mut() {
+            if cell.symbol() != " " {
+                cell.set_fg(shade);
+            }
+        }
+    }
+    let hits = &mut feed_res.hits;
+    if let Some(c) = view.confirmation {
+        super::components::render_confirmation(f, c, view.theme, hits);
+    } else if view.command_palette.open {
         render_command_palette(
             f,
             view.command_palette,
@@ -212,20 +234,44 @@ pub fn render_app(
             view.theme,
         );
     } else if view.chat_list.open {
-        render_chat_list_modal(f, view.chat_list, view.theme);
+        render_chat_list_modal(f, view, hits);
     } else if view.model_picker.open {
-        render_model_picker_modal(f, view.model_picker, view.theme);
+        render_model_picker_modal(f, view, hits);
     } else if view.usage_modal.open {
         render_usage_modal(f, view.quota, view.usage_modal, view.theme);
     } else if view.theme_picker.open {
         render_theme_picker_modal(f, view.theme_picker, view.theme);
     } else if view.settings_modal.open {
-        render_settings_modal(f, view.settings_modal, view.config, view.theme);
+        render_settings_modal(f, view.settings_modal, view.config, view.theme, hits);
     } else if view.diff_modal.open {
         render_diff_modal(f, view.diff_modal, view.theme);
     } else if view.keys_modal.open {
         render_keys_modal(f, view.keys_modal, view.config, view.theme);
     }
 
+    if let Some(note) = view.notice.filter(|_| root.height >= 6) {
+        let t = view.theme;
+        let lower = note.to_lowercase();
+        let color = if lower.contains("ошиб") || lower.contains("не удалось") {
+            &t.err_color
+        } else if lower.contains("недоступно") || lower.contains("черновик") {
+            &t.warn_color
+        } else {
+            &t.accent
+        };
+        let width = (note.width() + 4).min(root.width as usize) as u16;
+        let a = ratatui::layout::Rect::new(root.right() - width, root.y, width, 1);
+        let text = super::components::clip(note, width.saturating_sub(2));
+        f.render_widget(
+            ratatui::widgets::Paragraph::new(text)
+                .centered()
+                .style(Style::default().fg(t.c(color)).bg(t.c(&t.selection_bg))),
+            a,
+        );
+        feed_res.osc8_runs.retain(|run| run.y != a.y);
+        feed_res
+            .links
+            .retain(|link| link.y != a.y || link.x_end < a.x);
+    }
     feed_res
 }

@@ -31,18 +31,36 @@ impl App {
                 .collect()
         };
 
-        if self.modals.chat_list.open {
+        if self.modals.any_modal_open() {
+            self.viewport.hits.clear();
             let clean = sanitize_single_line(&normalized);
-            if !clean.is_empty() {
-                self.modals.chat_list.query.push_str(&clean);
-                self.modals.chat_list.selected = 0;
+            let m = &mut self.modals;
+            if m.confirmation.is_some() {
+                return;
+            }
+            if m.command_palette.open {
+                m.command_palette.query.push_str(&clean);
+                m.command_palette.selected = 0;
+            } else if m.chat_list.open {
+                if m.chat_list.renaming {
+                    m.chat_list.rename_buf.push_str(&clean);
+                } else if !m.chat_list.confirm_delete && m.chat_list.menu.is_none() {
+                    m.chat_list.query.push_str(&clean);
+                    m.chat_list.selected = 0;
+                    m.chat_list.reindex();
+                }
+            } else if m.model_picker.open {
+                m.model_picker.query.push_str(&clean);
+                m.model_picker.refilter();
+            } else if m.keys_modal.open && m.keys_modal.searching {
+                m.keys_modal.search_query.push_str(&clean);
+                m.keys_modal.selected = 0;
+            } else if m.settings_modal.open && m.settings_modal.editing_text {
+                m.settings_modal.text_buf.push_str(&clean);
             }
             return;
         }
-        if self.modals.model_picker.open
-            || self.modals.usage_modal.open
-            || self.modals.active_permission.is_some()
-        {
+        if self.modals.active_permission.is_some() {
             return;
         }
         if let Some(ref mut qv) = self.modals.active_question {

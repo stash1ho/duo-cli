@@ -20,7 +20,7 @@ impl App {
         self.modals.keys_modal.original_custom = None;
     }
 
-    fn save_keybind_config(&mut self, ok_msg: impl Into<String>) {
+    pub(super) fn save_keybind_config(&mut self, ok_msg: impl Into<String>) {
         self.reload_project_config(false);
         match self.base_config.save() {
             Ok(()) => self.set_notice(ok_msg),
@@ -261,11 +261,10 @@ impl App {
             KeyCode::Char('r' | 'к')
                 if is_press && self.modals.keys_modal.active_tab == KeysTab::Actions =>
             {
-                self.base_config.custom_keybinds.clear();
-                let label = self.base_config.keymap_profile.short_label();
-                self.save_keybind_config(format!(
-                    "Все пользовательские бинды сброшены (профиль {label})"
-                ));
+                self.modals.confirmation = Some(crate::ui::Confirmation {
+                    action: crate::ui::Destructive::ResetKeys,
+                    accept: false,
+                });
             }
             KeyCode::Char('q' | 'й')
                 if is_press && self.modals.keys_modal.active_tab != KeysTab::Actions =>

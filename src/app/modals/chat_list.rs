@@ -5,6 +5,25 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 impl App {
     pub(in crate::app) fn handle_chat_list_key(&mut self, key: KeyEvent) {
         let is_press = key.kind == KeyEventKind::Press;
+        if let Some(idx) = self.modals.chat_list.menu {
+            match key.code {
+                KeyCode::Esc => self.modals.chat_list.menu = None,
+                KeyCode::Up => self.modals.chat_list.menu = Some((idx + 3) % 4),
+                KeyCode::Down => self.modals.chat_list.menu = Some((idx + 1) % 4),
+                KeyCode::Enter if is_press => {
+                    self.modals.chat_list.menu = None;
+                    let action = match idx {
+                        0 => KeyEvent::from(KeyCode::Enter),
+                        1 => KeyEvent::from(KeyCode::F(2)),
+                        2 => KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL),
+                        _ => KeyEvent::from(KeyCode::Delete),
+                    };
+                    self.handle_chat_list_key(action);
+                }
+                _ => {}
+            }
+            return;
+        }
         if self.modals.chat_list.renaming {
             match key.code {
                 KeyCode::Esc if is_press => {
@@ -23,6 +42,7 @@ impl App {
                                     item.title = new_title.clone();
                                 }
                             }
+                            self.modals.chat_list.reindex();
                             if entry.duo_thread_id.as_deref() == Some(self.thread.id.as_str()) {
                                 self.thread.title = new_title.clone();
                                 self.spawn_save_thread();
@@ -73,6 +93,7 @@ impl App {
                             .chat_list
                             .items
                             .retain(|it| chat_entry_key(it) != key);
+                        self.modals.chat_list.reindex();
                         let max_idx = self.modals.chat_list.filtered().len().saturating_sub(1);
                         self.modals.chat_list.selected =
                             self.modals.chat_list.selected.min(max_idx);
@@ -115,8 +136,9 @@ impl App {
                         self.modals.chat_list.items.sort_by(|a, b| {
                             b.pinned
                                 .cmp(&a.pinned)
-                                .then_with(|| b.updated_at.cmp(&a.updated_at))
+                                .then_with(|| b.sort_ts.cmp(&a.sort_ts))
                         });
+                        self.modals.chat_list.reindex();
                         if let Some(pos) = self
                             .modals
                             .chat_list
@@ -169,6 +191,9 @@ impl App {
                     self.modals.chat_list.confirm_delete = true;
                 }
             }
+            KeyCode::F(3) if is_press && self.modals.chat_list.current_selection().is_some() => {
+                self.modals.chat_list.menu = Some(0)
+            }
             KeyCode::Tab if is_press => self.modals.chat_list.toggle_scope(),
             KeyCode::Left => self.modals.chat_list.prev_filter(),
             KeyCode::Right => self.modals.chat_list.next_filter(),
@@ -177,13 +202,14 @@ impl App {
             KeyCode::Backspace => {
                 self.modals.chat_list.query.pop();
                 self.modals.chat_list.selected = 0;
+                self.modals.chat_list.reindex();
             }
             KeyCode::Enter if is_press => {
                 if let Some(entry) = self.modals.chat_list.current_selection() {
                     self.user_interacted_before_continue = true;
                     self.open_chat_entry(entry);
+                    self.modals.chat_list.open = false;
                 }
-                self.modals.chat_list.open = false;
             }
             KeyCode::Char(c)
                 if !key.modifiers.contains(KeyModifiers::CONTROL)
@@ -191,6 +217,7 @@ impl App {
             {
                 self.modals.chat_list.query.push(c);
                 self.modals.chat_list.selected = 0;
+                self.modals.chat_list.reindex();
             }
             _ => {}
         }
@@ -199,6 +226,9 @@ impl App {
     pub(in crate::app) fn open_chat_list(&mut self) {
         self.modals.chat_list.open = true;
         self.modals.chat_list.loading = true;
+        self.modals.chat_list.menu = None;
+        self.modals.chat_list.items.clear();
+        self.modals.chat_list.index = None;
         self.modals.chat_list.query.clear();
         self.modals.chat_list.selected = 0;
         self.modals.chat_list.renaming = false;

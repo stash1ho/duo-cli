@@ -90,10 +90,6 @@ impl App {
                     self.scroll_down(5);
                     return true;
                 }
-                KeyCode::End => {
-                    self.scroll_to_bottom();
-                    return true;
-                }
                 _ => {}
             }
         }
@@ -130,14 +126,6 @@ impl App {
                 } else if self.is_scrolled_up() {
                     self.scroll_to_bottom();
                 } else {
-                    self.clear_notice();
-                }
-            }
-            KeyCode::BackTab if is_press => {
-                if self.agent.busy_label.is_none() {
-                    self.set_bash_mode(false);
-                    let next = self.mode.next();
-                    self.set_mode(next);
                     self.clear_notice();
                 }
             }

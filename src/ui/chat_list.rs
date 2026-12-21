@@ -1,16 +1,26 @@
+use super::components::*;
 use crate::config::{ChatKindFilter, ChatScope};
 use crate::store::normalize_workspace_path;
-use crate::theme::Theme;
-use crate::types::{truncate_chars, ChatListEntry, ThreadKind};
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use crate::types::{ChatListEntry, ThreadKind};
+use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use std::path::Path;
 
+#[derive(Debug)]
+pub struct HistoryIndex {
+    positions: Vec<usize>,
+    scope: ChatScope,
+    kind: ChatKindFilter,
+    query: String,
+    workspace: String,
+    len: usize,
+}
 #[derive(Debug, Default)]
 pub struct ChatListState {
+    pub menu: Option<usize>,
+    pub index: Option<HistoryIndex>,
     pub open: bool,
     pub loading: bool,
     pub query: String,
@@ -28,25 +38,29 @@ impl ChatListState {
     pub fn toggle_scope(&mut self) {
         self.scope = self.scope.toggle();
         self.selected = 0;
+        self.reindex();
     }
 
     pub fn next_filter(&mut self) {
         self.kind_filter = self.kind_filter.next();
         self.selected = 0;
+        self.reindex();
     }
 
     pub fn prev_filter(&mut self) {
         self.kind_filter = self.kind_filter.prev();
         self.selected = 0;
+        self.reindex();
     }
 
-    pub fn filtered(&self) -> Vec<&ChatListEntry> {
+    fn matches(&self) -> Vec<usize> {
         let q = self.query.trim().to_lowercase();
         let cur_ws = normalize_workspace_path(&self.current_workspace);
 
         self.items
             .iter()
-            .filter(|e| {
+            .enumerate()
+            .filter(|(_, e)| {
                 if self.scope == ChatScope::CurrentDir
                     && !cur_ws.is_empty()
                     && !e
@@ -64,14 +78,48 @@ impl ChatListState {
                 }
                 e.title.to_lowercase().contains(&q)
                     || e.kind.badge().to_lowercase().contains(&q)
+                    || (e.kind == ThreadKind::Agy && "gemini".contains(&q))
                     || e.id.to_lowercase().contains(&q)
                     || e.workspaces.iter().any(|w| w.to_lowercase().contains(&q))
             })
+            .map(|(i, _)| i)
             .collect()
     }
 
+    pub fn reindex(&mut self) {
+        let index = self.matches();
+        self.selected = self.selected.min(index.len().saturating_sub(1));
+        self.index = Some(HistoryIndex {
+            positions: index,
+            scope: self.scope,
+            kind: self.kind_filter,
+            query: self.query.clone(),
+            workspace: self.current_workspace.clone(),
+            len: self.items.len(),
+        });
+    }
+    fn indices(&self) -> std::borrow::Cow<'_, [usize]> {
+        match &self.index {
+            Some(v)
+                if v.len == self.items.len()
+                    && v.scope == self.scope
+                    && v.kind == self.kind_filter
+                    && v.query == self.query
+                    && v.workspace == self.current_workspace =>
+            {
+                std::borrow::Cow::Borrowed(&v.positions)
+            }
+            _ => std::borrow::Cow::Owned(self.matches()),
+        }
+    }
+    pub fn filtered(&self) -> Vec<&ChatListEntry> {
+        self.indices()
+            .iter()
+            .filter_map(|&i| self.items.get(i))
+            .collect()
+    }
     pub fn move_up(&mut self) {
-        let len = self.filtered().len();
+        let len = self.indices().len();
         if len == 0 {
             self.selected = 0;
         } else {
@@ -81,7 +129,7 @@ impl ChatListState {
     }
 
     pub fn move_down(&mut self) {
-        let len = self.filtered().len();
+        let len = self.indices().len();
         if len == 0 {
             self.selected = 0;
         } else {
@@ -91,260 +139,313 @@ impl ChatListState {
     }
 
     pub fn current_selection(&self) -> Option<ChatListEntry> {
-        let list = self.filtered();
-        if list.is_empty() {
-            None
-        } else {
-            list.get(self.selected.min(list.len() - 1))
-                .map(|e| (*e).clone())
-        }
+        let list = self.indices();
+        self.items
+            .get(*list.get(self.selected.min(list.len().saturating_sub(1)))?)
+            .cloned()
+    }
+}
+fn display_title(e: &ChatListEntry) -> &str {
+    if e.title.trim().is_empty() || e.title == e.id || uuid::Uuid::parse_str(&e.title).is_ok() {
+        "Без названия"
+    } else {
+        &e.title
     }
 }
 
-pub fn render_chat_list_modal(f: &mut Frame, state: &ChatListState, theme: &Theme) {
-    let area = centered_rect(80, 78, f.area());
-    f.render_widget(Clear, area);
-
-    let border_type = if theme.rounded_borders {
-        BorderType::Rounded
-    } else {
-        BorderType::Plain
+fn group(entry: &ChatListEntry, today: chrono::NaiveDate) -> &'static str {
+    if entry.pinned {
+        return "Закреплённые";
+    }
+    let Some(date) = chrono::DateTime::from_timestamp(entry.sort_ts, 0) else {
+        return "Ранее";
     };
+    match (today - date.with_timezone(&chrono::Local).date_naive()).num_days() {
+        ..=0 => "Сегодня",
+        1 => "Вчера",
+        2..=6 => "Последние 7 дней",
+        _ => "Ранее",
+    }
+}
 
-    let outer = Block::default()
-        .title(" Чаты [AGY / GPT / MIX] ")
-        .borders(Borders::ALL)
-        .border_type(border_type)
-        .border_style(Style::default().fg(theme.c(&theme.border_active)))
-        .style(
-            Style::default()
-                .bg(theme.c(&theme.surface))
-                .fg(theme.c(&theme.text)),
-        );
-
-    let inner = outer.inner(area);
-    f.render_widget(outer, area);
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(2),
-            Constraint::Length(3),
-            Constraint::Min(5),
-            Constraint::Length(1),
-        ])
-        .split(inner);
-
-    // Top controls: Scope (Tab) + Model/Kind filter (Left/Right)
-    let ws_name = Path::new(&state.current_workspace)
+fn folder(path: &str) -> &str {
+    Path::new(path)
         .file_name()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&state.current_workspace);
+        .and_then(|x| x.to_str())
+        .unwrap_or(path)
+}
 
-    let cur_style = if state.scope == ChatScope::CurrentDir {
-        Style::default()
-            .fg(theme.c(&theme.accent))
-            .add_modifier(Modifier::BOLD)
+pub fn render_chat_list_modal(f: &mut Frame, v: &super::UiView<'_>, hits: &mut Hits) {
+    let s = v.chat_list;
+    let t = v.theme;
+    let indices = s.indices();
+    let n = indices.len();
+    let entry = |i: usize| &s.items[indices[i]];
+    let today = chrono::Local::now().date_naive();
+    let stride = if f.area().width >= 112 && f.area().height >= 34 {
+        2
     } else {
-        Style::default().fg(theme.c(&theme.muted))
+        1
     };
-    let all_pc_style = if state.scope == ChatScope::AllPc {
-        Style::default()
-            .fg(theme.c(&theme.accent))
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(theme.c(&theme.muted))
-    };
-
-    let scope_line = Line::from(vec![
-        Span::styled(
-            " Область (Tab): ",
-            Style::default().fg(theme.c(&theme.muted)),
-        ),
-        Span::styled(
-            if state.scope == ChatScope::CurrentDir {
-                format!("[Текущая: {}]", truncate_chars(ws_name, 22))
-            } else {
-                format!(" Текущая: {} ", truncate_chars(ws_name, 22))
-            },
-            cur_style,
-        ),
-        Span::raw("  "),
-        Span::styled(
-            if state.scope == ChatScope::AllPc {
-                "[Все на ПК]"
-            } else {
-                " Все на ПК "
-            },
-            all_pc_style,
-        ),
-    ]);
-
-    let filter_badge = |f_kind: ChatKindFilter, label: &str, active_color: &str| {
-        let active = state.kind_filter == f_kind;
-        let st = if active {
-            Style::default()
-                .fg(theme.c(active_color))
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(theme.c(&theme.muted))
-        };
-        let text = if active {
-            format!("[{label}]")
-        } else {
-            format!(" {label} ")
-        };
-        Span::styled(text, st)
-    };
-
-    let filter_line = Line::from(vec![
-        Span::styled(
-            " Модели  (←/→): ",
-            Style::default().fg(theme.c(&theme.muted)),
-        ),
-        filter_badge(ChatKindFilter::All, "Все", &theme.accent),
-        Span::raw(" "),
-        filter_badge(ChatKindFilter::Mix, "MIX", &theme.orch_color),
-        Span::raw(" "),
-        filter_badge(ChatKindFilter::Gemini, "Gemini", &theme.gemini_color),
-        Span::raw(" "),
-        filter_badge(ChatKindFilter::ChatGpt, "ChatGPT", &theme.gpt_color),
-    ]);
-
-    f.render_widget(Paragraph::new(vec![scope_line, filter_line]), chunks[0]);
-
-    let filter_box = if state.renaming {
-        Paragraph::new(format!(
-            "Новое имя: {}▏  (Enter — сохранить · Esc — отмена)",
-            state.rename_buf
-        ))
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(border_type)
-                .border_style(Style::default().fg(theme.c(&theme.accent))),
-        )
-        .style(Style::default().fg(theme.c(&theme.text)))
-    } else if state.confirm_delete {
-        let sel_title = state
-            .current_selection()
-            .map(|e| truncate_chars(&e.title, 28))
-            .unwrap_or_default();
-        Paragraph::new(format!(
-            "Удалить «{sel_title}»?  Enter / y / д — удалить · Esc / n / н — отмена"
-        ))
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(border_type)
-                .border_style(Style::default().fg(theme.c(&theme.err_color))),
-        )
-        .style(
-            Style::default()
-                .fg(theme.c(&theme.err_color))
-                .add_modifier(Modifier::BOLD),
-        )
-    } else {
-        Paragraph::new(format!("Поиск: {}", state.query))
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(border_type)
-                    .border_style(Style::default().fg(theme.c(&theme.border))),
-            )
-            .style(Style::default().fg(theme.c(&theme.text)))
-    };
-    f.render_widget(filter_box, chunks[1]);
-
-    let filtered = state.filtered();
-    if state.loading {
-        let p = Paragraph::new("Загрузка локальных чатов agy и codex...")
-            .style(Style::default().fg(theme.c(&theme.muted)));
-        f.render_widget(p, chunks[2]);
-    } else if filtered.is_empty() {
-        let msg = if state.scope == ChatScope::CurrentDir {
-            "В текущей папке чатов нет (нажми Tab для «Все на ПК»)"
-        } else {
-            "Чаты не найдены"
-        };
-        let p = Paragraph::new(msg).style(Style::default().fg(theme.c(&theme.muted)));
-        f.render_widget(p, chunks[2]);
-    } else {
-        let show_dir = state.scope == ChatScope::AllPc;
-        let max_title = chunks[2]
-            .width
-            .saturating_sub(if show_dir { 42 } else { 28 }) as usize;
-        let list_items: Vec<ListItem> = filtered
-            .iter()
-            .map(|e| {
-                let badge_color = match e.kind {
-                    ThreadKind::Agy => theme.c(&theme.gemini_color),
-                    ThreadKind::Gpt => theme.c(&theme.gpt_color),
-                    ThreadKind::Mix => theme.c(&theme.orch_color),
-                };
-                let mut spans = vec![
-                    Span::styled(
-                        format!("[{:^3}] ", e.kind.badge()),
-                        Style::default()
-                            .fg(badge_color)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(
-                        format!("{}  ", e.updated_at),
-                        Style::default().fg(theme.c(&theme.muted)),
-                    ),
-                ];
-                if show_dir {
-                    let dir_label = e
-                        .workspaces
-                        .first()
-                        .and_then(|w| Path::new(w).file_name().and_then(|s| s.to_str()))
-                        .unwrap_or("?");
-                    spans.push(Span::styled(
-                        format!("({}) ", truncate_chars(dir_label, 14)),
-                        Style::default().fg(theme.c(&theme.muted)),
-                    ));
-                }
-                if e.pinned {
-                    spans.push(Span::styled(
-                        "★ ",
-                        Style::default()
-                            .fg(theme.c(&theme.accent))
-                            .add_modifier(Modifier::BOLD),
-                    ));
-                }
-                spans.push(Span::styled(
-                    truncate_chars(&e.title, max_title.max(12)),
-                    Style::default().fg(theme.c(&theme.text)),
-                ));
-                ListItem::new(Line::from(spans))
-            })
-            .collect();
-
-        let mut list_state = ListState::default();
-        list_state.select(Some(state.selected.min(filtered.len().saturating_sub(1))));
-
-        let list = List::new(list_items).highlight_style(
-            Style::default()
-                .bg(theme.c(&theme.border))
-                .add_modifier(Modifier::BOLD),
-        );
-        f.render_stateful_widget(list, chunks[2], &mut list_state);
+    let mut desired = 0;
+    let mut prev = "";
+    for i in 0..n.min(32) {
+        let label = group(entry(i), today);
+        desired += stride + u16::from(prev != label);
+        prev = label;
     }
-
-    let hint = Paragraph::new(truncate_chars(
-        "Enter: открыть · Tab: папка/все · ←/→: фильтр · F2: имя · Ctrl+P: закрепить · Del: удалить · Esc",
-        inner.width as usize,
-    ))
-    .style(Style::default().fg(theme.c(&theme.muted)));
-    f.render_widget(hint, chunks[3]);
+    let h = (desired.max(3) + 8).min(36);
+    let r = window(f, &format!("История чатов   ·   {n}"), 100, h, t);
+    if r.height < 5 || r.width < 12 {
+        return;
+    }
+    let muted = Style::default().fg(t.c(&t.muted));
+    let accent = Style::default()
+        .fg(t.c(&t.accent))
+        .add_modifier(Modifier::BOLD);
+    let editing = s.renaming || s.confirm_delete || s.menu.is_some();
+    search(
+        f,
+        row(r, 0),
+        "Поиск",
+        &s.query,
+        "Название или папка",
+        !editing,
+        t,
+    );
+    let tabs = row(r, 1);
+    let mut x = 0;
+    for kind in [
+        ChatKindFilter::All,
+        ChatKindFilter::Mix,
+        ChatKindFilter::Gemini,
+        ChatKindFilter::ChatGpt,
+    ] {
+        let label = if kind == ChatKindFilter::ChatGpt {
+            "GPT"
+        } else {
+            kind.label()
+        };
+        if r.width < 42 && kind != s.kind_filter {
+            continue;
+        }
+        x += token(
+            f,
+            cols(tabs, x, r.width),
+            label,
+            kind == s.kind_filter,
+            t,
+            Hit::Filter(kind),
+            hits,
+        );
+    }
+    let scope = if s.scope == ChatScope::AllPc {
+        "Все папки".to_owned()
+    } else {
+        format!("./{}", folder(&s.current_workspace))
+    };
+    let w = (unicode_width::UnicodeWidthStr::width(scope.as_str()) + 2)
+        .min(r.width.saturating_sub(x) as usize) as u16;
+    token(
+        f,
+        cols(tabs, r.width - w, w),
+        &scope,
+        true,
+        t,
+        Hit::Scope,
+        hits,
+    );
+    let body = Rect::new(r.x, r.y + 3, r.width, r.height.saturating_sub(5));
+    let selected_idx = s.selected.min(n.saturating_sub(1));
+    if s.loading || n == 0 {
+        empty(
+            f,
+            body,
+            if s.loading {
+                "Загрузка чатов…"
+            } else {
+                "Нет чатов по этим условиям"
+            },
+            t,
+        );
+    } else {
+        // Walk back only as far as the viewport. Each page begins with its group heading.
+        let mut start = selected_idx;
+        let mut used = stride + 1;
+        while start > 0 {
+            let cost =
+                stride + u16::from(group(entry(start), today) != group(entry(start - 1), today));
+            if used + cost > body.height {
+                break;
+            }
+            start -= 1;
+            used += cost;
+        }
+        let mut y = 0;
+        let mut last = "";
+        let mut shown = 0;
+        for i in start..n {
+            let e = entry(i);
+            let section = group(e, today);
+            if section != last && body.height > stride {
+                if y + 1 + stride > body.height {
+                    break;
+                }
+                f.render_widget(
+                    Paragraph::new(format!(" {section}")).style(accent),
+                    row(body, y),
+                );
+                y += 1;
+                last = section;
+            }
+            if y + stride > body.height {
+                break;
+            }
+            let active = i == selected_idx;
+            let is_current = e.duo_thread_id.as_deref() == Some(&v.thread.id)
+                || (e.duo_thread_id.is_none()
+                    && ((e.agy_id.is_some() && e.agy_id == v.thread.agy_session_id)
+                        || (e.codex_id.is_some() && e.codex_id == v.thread.codex_session_id)));
+            let a = Rect::new(body.x, body.y + y, body.width.saturating_sub(1), stride);
+            let (kind, color) = match e.kind {
+                ThreadKind::Agy => ("Gemini", &t.gemini_color),
+                ThreadKind::Gpt => ("GPT", &t.gpt_color),
+                ThreadKind::Mix => ("MIX", &t.orch_color),
+            };
+            let path = e.workspaces.first().map_or("—", String::as_str);
+            let time = if matches!(section, "Сегодня" | "Вчера") {
+                e.updated_at.split_whitespace().next_back().unwrap_or("")
+            } else {
+                &e.updated_at
+            };
+            let meta = if stride == 2 {
+                time.to_owned()
+            } else if a.width >= 61 {
+                format!("{}   {time}", clip(folder(path), 14))
+            } else {
+                time.to_owned()
+            };
+            let right = (unicode_width::UnicodeWidthStr::width(meta.as_str()) + 2)
+                .min(usize::from(a.width / 2)) as u16;
+            let tag = if a.width > 42 { 10 } else { 2 };
+            let title = display_title(e);
+            f.render_widget(Paragraph::new("").style(selected(t, active)), a);
+            if tag > 2 {
+                f.render_widget(
+                    Paragraph::new(format!(" {kind}")).style(Style::default().fg(t.c(color))),
+                    cols(row(a, 0), 0, 8),
+                );
+            }
+            if is_current {
+                f.render_widget(
+                    Paragraph::new("●").style(accent),
+                    cols(row(a, 0), tag - 2, 1),
+                );
+            }
+            let tw = a.width.saturating_sub(tag + right);
+            f.render_widget(
+                Paragraph::new(clip(title, tw)).style(selected(t, active)),
+                cols(row(a, 0), tag, tw),
+            );
+            f.render_widget(
+                Paragraph::new(format!("{meta} "))
+                    .right_aligned()
+                    .style(muted),
+                cols(row(a, 0), a.width - right, right),
+            );
+            if stride == 2 {
+                let desc = if is_current {
+                    format!("Открыт сейчас   ·   {path}")
+                } else {
+                    path.to_owned()
+                };
+                f.render_widget(
+                    Paragraph::new(clip(&desc, a.width.saturating_sub(tag + 1))).style(muted),
+                    cols(row(a, 1), tag, a.width),
+                );
+            }
+            hits.push((a, Hit::Chat(i)));
+            shown += 1;
+            y += stride;
+        }
+        scrollbar(f, body, start, n, shown, t);
+    }
+    let foot = row(r, r.height - 1);
+    if editing {
+        hits.clear();
+        let Some(e) = s.current_selection() else {
+            return;
+        };
+        if let Some(idx) = s.menu {
+            let menu = window(f, &clip(display_title(&e), 38), 46, 6, t);
+            for (j, label) in [
+                "Открыть",
+                "Переименовать",
+                if e.pinned {
+                    "Открепить"
+                } else {
+                    "Закрепить"
+                },
+                "Удалить…",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let a = row(menu, j as u16);
+                let mut style = selected(t, idx == j);
+                if j == 3 {
+                    style = style.fg(t.c(&t.err_color));
+                }
+                f.render_widget(Paragraph::new(format!(" {label}")).style(style), a);
+                hits.push((a, Hit::Menu(j)));
+            }
+        } else if s.renaming {
+            search(
+                f,
+                row(r, r.height - 2),
+                "Название",
+                &s.rename_buf,
+                "Введите название",
+                true,
+                t,
+            );
+            controls(
+                f,
+                foot,
+                &[("Enter Сохранить", Hit::Apply), ("Esc Отмена", Hit::Cancel)],
+                t,
+                hits,
+            );
+        } else {
+            f.render_widget(
+                Paragraph::new(clip(&format!(" Удалить «{}»?", display_title(&e)), r.width))
+                    .style(Style::default().fg(t.c(&t.err_color))),
+                row(r, r.height - 2),
+            );
+            controls(
+                f,
+                foot,
+                &[("Esc Отмена", Hit::Cancel), ("Enter Удалить", Hit::Apply)],
+                t,
+                hits,
+            );
+        }
+    } else {
+        controls(
+            f,
+            foot,
+            &[
+                ("Enter Открыть", Hit::Apply),
+                ("F3 Действия", Hit::More),
+                ("Esc Назад", Hit::Cancel),
+                ("Tab Папка", Hit::Scope),
+                ("← → Агент", Hit::Filter(s.kind_filter.next())),
+            ],
+            t,
+            hits,
+        );
+    }
 }
-
-pub fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
-    crate::ui::chrome::modal_rect(r, percent_x, percent_y, 54, 16, r.width, r.height)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

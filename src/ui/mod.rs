@@ -1,5 +1,7 @@
 pub mod chat_list;
-pub mod chrome;
+pub mod components;
+pub use components as chrome;
+pub use components::{Confirmation, Destructive};
 pub mod command_palette;
 pub mod diff_modal;
 pub mod header;

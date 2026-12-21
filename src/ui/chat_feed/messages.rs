@@ -113,13 +113,13 @@ impl FeedLines {
         let is_warn = !is_error && (lower.contains("предупреж") || lower.contains("обрезан"));
         let (glyph, style) = if is_error {
             (
-                "✗ ",
+                "! ",
                 Style::default()
                     .fg(t.c(&t.err_color))
                     .add_modifier(Modifier::BOLD),
             )
         } else if is_warn {
-            ("⚠ ", Style::default().fg(t.c(&t.warn_color)))
+            ("! ", Style::default().fg(t.c(&t.warn_color)))
         } else {
             ("• ", Style::default().fg(t.c(&t.muted)))
         };

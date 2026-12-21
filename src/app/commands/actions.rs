@@ -1,9 +1,18 @@
 use crate::actions::{action_availability, ActionId};
 use crate::app::state::App;
+use crate::config::DisplayMode;
 use crate::store::save_thread_export;
 use crate::types::ChatMode;
 
 impl App {
+    pub(in crate::app) fn set_display_mode(&mut self, mode: DisplayMode) {
+        self.base_config.set_display_mode(mode);
+        self.config.set_display_mode(mode);
+        match self.base_config.save() {
+            Ok(()) => self.set_notice(format!("Интерфейс · {}", mode.label())),
+            Err(e) => self.set_notice(format!("Ошибка сохранения режима: {e}")),
+        }
+    }
     pub(in crate::app) fn set_mode(&mut self, mode: ChatMode) {
         self.mode = mode;
         if self.base_config.remember_last_mode && self.base_config.last_used_mode != mode {
@@ -23,15 +32,7 @@ impl App {
     }
 
     pub(in crate::app) fn toggle_compact_ui(&mut self) {
-        let next = !self.base_config.compact_ui;
-        self.base_config.compact_ui = next;
-        self.config.compact_ui = next;
-        self.spawn_save_config();
-        self.set_notice(if next {
-            "Компактный режим включён (Alt+Z / /compact — вернуть панели)"
-        } else {
-            "Полный интерфейс включён"
-        });
+        self.set_display_mode(self.base_config.display_mode().next());
     }
 
     pub(in crate::app) fn execute_action(&mut self, id: ActionId) -> bool {
@@ -127,6 +128,9 @@ impl App {
                 self.modals.usage_modal.open = true;
             }
             ActionId::OpenTheme => self.modals.theme_picker.open_with(&self.theme),
+            ActionId::DisplayStandard => self.set_display_mode(DisplayMode::Standard),
+            ActionId::DisplayMinimal => self.set_display_mode(DisplayMode::Minimal),
+            ActionId::DisplayFocus => self.set_display_mode(DisplayMode::Focus),
             ActionId::ToggleCompactUi => self.toggle_compact_ui(),
             ActionId::OpenSettings => self.modals.settings_modal.open_with(&self.base_config),
             ActionId::OpenKeys => self.open_keys_modal(),

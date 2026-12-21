@@ -34,6 +34,7 @@ fn type_str(app: &mut crate::app::state::App, text: &str) {
 
 fn make_ui_view(app: &crate::app::state::App) -> UiView<'_> {
     UiView {
+        confirmation: app.modals.confirmation,
         thread: &app.thread,
         thread_rev: Some(app.thread.rev()),
         mode: app.mode,
@@ -396,6 +397,11 @@ fn keys_modal_capture_conflict_reset_and_config_persistence() {
     app.handle_key(key(KeyCode::F(7)));
     assert!(!app.base_config.custom_keybinds.is_empty());
     app.handle_key(key(KeyCode::Char('r')));
+    assert!(!app.base_config.custom_keybinds.is_empty());
+    app.handle_key(key(KeyCode::Enter));
+    assert!(!app.base_config.custom_keybinds.is_empty());
+    app.handle_key(key(KeyCode::Char('r')));
+    app.handle_key(key(KeyCode::Char('д')));
     assert!(app.base_config.custom_keybinds.is_empty());
 }
 

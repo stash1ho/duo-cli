@@ -129,10 +129,18 @@ pub fn render_command_palette(
     ctx: &ActionContextSnapshot,
     theme: &Theme,
 ) {
-    let area = modal_rect(f.area(), 74, 72, 42, 10, 96, 26);
+    let items = state.filtered(cfg, recent, ctx);
+    let area = modal_rect(
+        f.area(),
+        88,
+        78,
+        42,
+        9,
+        94,
+        items.len().clamp(3, 14) as u16 + 6,
+    );
     f.render_widget(Clear, area);
 
-    let items = state.filtered(cfg, recent, ctx);
     let title = format!("Палитра команд ({}/{})", items.len(), ACTIONS.len());
     let block = modal_block(title, theme);
     let inner = block.inner(area);
@@ -150,41 +158,15 @@ pub fn render_command_palette(
         ])
         .split(inner);
 
-    // Search row with live cursor
-    let prompt_prefix = " ▸ ";
-    let query_display = if state.query.is_empty() {
-        Span::styled(
-            "Поиск на русском, English или /команда...",
-            Style::default().fg(theme.c(&theme.muted)),
-        )
-    } else {
-        Span::styled(
-            state.query.clone(),
-            Style::default()
-                .fg(theme.c(&theme.text))
-                .add_modifier(Modifier::BOLD),
-        )
-    };
-    f.render_widget(
-        Paragraph::new(vec![
-            Line::from(vec![
-                Span::styled(
-                    prompt_prefix,
-                    Style::default()
-                        .fg(theme.c(&theme.accent))
-                        .add_modifier(Modifier::BOLD),
-                ),
-                query_display,
-            ]),
-            hairline(chunks[0].width, theme),
-        ]),
-        chunks[0],
+    super::components::search(
+        f,
+        super::components::row(chunks[0], 0),
+        "Поиск",
+        &state.query,
+        "Действие или /команда",
+        true,
+        theme,
     );
-
-    let cx = (chunks[0].x + prompt_prefix.width() as u16 + state.query.width() as u16)
-        .min(chunks[0].x + chunks[0].width.saturating_sub(1));
-    f.set_cursor_position((cx, chunks[0].y));
-
     // Scrollable action list
     let visible_h = chunks[1].height as usize;
     let selected = state.selected.min(items.len().saturating_sub(1));
@@ -211,13 +193,13 @@ pub fn render_command_palette(
             let is_sel = idx == selected;
             let eff_key = effective_primary_key(item.id, cfg.keymap_profile, &cfg.custom_keybinds);
             let bg = if is_sel {
-                theme.c(&theme.hover_bg)
+                theme.c(&theme.selection_bg)
             } else {
                 theme.c(&theme.surface)
             };
             let lead = if is_sel { "▸" } else { " " };
             let recent_mark = if item.is_recent { "★" } else { " " };
-            let cat_raw = format!("[{}]", spec.category.short_label());
+            let cat_raw = spec.category.short_label().to_owned();
             let cat_pad = 8usize.saturating_sub(cat_raw.width());
             let cat_tag = format!("{cat_raw}{}", " ".repeat(cat_pad));
 
@@ -313,15 +295,13 @@ pub fn render_command_palette(
 
     f.render_widget(Paragraph::new(lines), chunks[1]);
 
-    let footer_hint = if items.len() > visible_h {
-        format!(
-            "↑/↓: выбор ({}/{}) · Enter: выполнить · Backspace: стереть · Esc: закрыть",
-            selected + 1,
-            items.len()
-        )
-    } else {
-        "↑/↓: выбор · Enter: выполнить · ★ недавние · EN/RU поиск · Esc: закрыть".to_string()
-    };
+    let reason = items
+        .get(selected)
+        .and_then(|it| action_availability(it.id, ctx).disabled_reason());
+    let footer_hint = reason
+        .map(|r| format!("Недоступно · {r}"))
+        .unwrap_or_else(|| "↑ ↓ Выбор    Enter Выполнить    Esc Назад".to_owned());
+    super::components::scrollbar(f, chunks[1], scroll_top, items.len(), visible_h, theme);
     f.render_widget(
         Paragraph::new(vec![
             hairline(chunks[2].width, theme),

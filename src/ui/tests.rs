@@ -141,6 +141,7 @@ fn with_view(
     inspect: impl FnOnce(UiView<'_>),
 ) {
     let view = UiView {
+        confirmation: None,
         thread,
         thread_rev: None,
         mode: ChatMode::Gpt,
@@ -698,6 +699,7 @@ fn permission_overlay_renders_title_detail_options_and_hints() {
     ];
 
     let view = UiView {
+        confirmation: None,
         thread: &thread,
         thread_rev: None,
         mode: ChatMode::Gpt,
@@ -764,5 +766,7 @@ fn permission_overlay_renders_title_detail_options_and_hints() {
     assert!(text.contains("$ echo synthetic_check"), "missing detail");
     assert!(text.contains("1. Allow once"), "missing option 1");
     assert!(text.contains("2. Deny action"), "missing option 2");
-    assert!(text.contains("Esc / n — отмена"), "missing cancel hint");
+    assert!(text.contains("Esc Отмена"), "missing cancel hint");
+    assert!(text.contains("n Отказать"), "missing deny hint");
+    assert!(text.contains("y Разрешить"), "missing allow hint");
 }

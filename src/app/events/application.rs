@@ -10,7 +10,12 @@ impl App {
         match ev {
             AppEvent::ChatsLoaded(mut items) => {
                 self.history.reconcile_chat_list(&mut items);
+                self.viewport.hits.clear();
+                self.modals.chat_list.menu = None;
+                self.modals.chat_list.confirm_delete = false;
+                self.modals.chat_list.renaming = false;
                 self.modals.chat_list.items = items;
+                self.modals.chat_list.reindex();
                 self.modals.chat_list.loading = false;
                 self.needs_redraw = true;
             }
@@ -39,8 +44,10 @@ impl App {
             }
             AppEvent::AgyModelsLoaded(models) => {
                 if !models.is_empty() {
+                    self.viewport.hits.clear();
                     self.modals.model_picker.agy_models = models;
                     self.modals.model_picker.sync_from_config(&self.config);
+                    self.modals.model_picker.refilter();
                     self.needs_redraw = true;
                 }
             }

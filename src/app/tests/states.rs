@@ -43,6 +43,7 @@ fn empty_input() -> InputState {
 
 fn empty_modals() -> ModalState {
     ModalState {
+        confirmation: None,
         active_plan_confirm: None,
         active_permission: None,
         active_question: None,

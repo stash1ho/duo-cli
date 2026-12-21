@@ -79,9 +79,9 @@ pub fn resolve_ui_context(view: &UiView<'_>) -> UiContext {
 }
 
 pub fn build_context_hints(view: &UiView<'_>) -> Vec<(String, &'static str)> {
-    let key = |id: ActionId, fallback: &str| -> String {
+    let key = |id: ActionId| -> String {
         effective_primary_key(id, view.config.keymap_profile, &view.config.custom_keybinds)
-            .unwrap_or_else(|| fallback.to_string())
+            .unwrap_or_else(|| id.spec().slash_command.unwrap_or("—").to_owned())
     };
     let s = |k: &str, label: &'static str| (k.to_string(), label);
 
@@ -121,7 +121,7 @@ pub fn build_context_hints(view: &UiView<'_>) -> Vec<(String, &'static str)> {
         UiContext::SettingsModal => vec![
             s("↑/↓", "параметр"),
             s("←/→", "значение"),
-            s("1-4/Tab", "раздел"),
+            s("1-6/Tab", "раздел"),
             s("Enter", "сохранить"),
             s("Esc", "отмена"),
         ],
@@ -187,32 +187,32 @@ pub fn build_context_hints(view: &UiView<'_>) -> Vec<(String, &'static str)> {
         ],
         UiContext::Streaming => vec![
             s("Esc", "стоп"),
-            (key(ActionId::ToggleSendMode, "Alt+I"), "очередь/сразу"),
-            (key(ActionId::ToggleTasks, "Ctrl+G"), "шаги"),
-            (key(ActionId::CommandPalette, "Ctrl+P"), "команды"),
+            (key(ActionId::ToggleSendMode), "очередь/сразу"),
+            (key(ActionId::ToggleTasks), "шаги"),
+            (key(ActionId::CommandPalette), "команды"),
         ],
         UiContext::Queued => vec![
             s("Alt+↑", "вернуть в ввод"),
             s("Enter", "добавить"),
-            (key(ActionId::CommandPalette, "Ctrl+P"), "команды"),
-            (key(ActionId::OpenChats, "Ctrl+R"), "чаты"),
+            (key(ActionId::CommandPalette), "команды"),
+            (key(ActionId::OpenChats), "чаты"),
         ],
         UiContext::Orchestration => vec![
-            (key(ActionId::CommandPalette, "Ctrl+P"), "команды"),
-            (key(ActionId::ToggleOrchDir, "Ctrl+O"), "направление"),
-            (key(ActionId::CycleSafety, "Alt+S"), "защита"),
-            (key(ActionId::OpenModels, "Alt+M"), "модели"),
-            (key(ActionId::OpenDiff, "Ctrl+D"), "diff"),
-            (key(ActionId::OpenKeys, "F1"), "клавиши"),
+            (key(ActionId::CommandPalette), "команды"),
+            (key(ActionId::ToggleOrchDir), "направление"),
+            (key(ActionId::CycleSafety), "защита"),
+            (key(ActionId::OpenModels), "модели"),
+            (key(ActionId::OpenDiff), "diff"),
+            (key(ActionId::OpenKeys), "клавиши"),
         ],
         UiContext::Normal => vec![
-            (key(ActionId::CommandPalette, "Ctrl+P"), "команды"),
-            (key(ActionId::OpenChats, "Ctrl+R"), "чаты"),
-            (key(ActionId::OpenModels, "Alt+M"), "модели"),
-            (key(ActionId::CycleChatMode, "Shift+Tab"), "режим"),
-            (key(ActionId::CycleSafety, "Alt+S"), "защита"),
-            (key(ActionId::OpenKeys, "F1"), "клавиши"),
-            (key(ActionId::ToggleCompactUi, "Alt+Z"), "компакт."),
+            (key(ActionId::CommandPalette), "команды"),
+            (key(ActionId::OpenChats), "чаты"),
+            (key(ActionId::OpenModels), "модели"),
+            (key(ActionId::CycleChatMode), "режим"),
+            (key(ActionId::CycleSafety), "защита"),
+            (key(ActionId::OpenKeys), "клавиши"),
+            (key(ActionId::ToggleCompactUi), "интерфейс"),
         ],
     }
 }

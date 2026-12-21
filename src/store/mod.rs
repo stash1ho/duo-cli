@@ -51,3 +51,6 @@ pub(super) fn remove_file_if_exists(path: &Path) -> std::io::Result<()> {
         Err(e) => Err(e),
     }
 }
+
+#[cfg(test)]
+pub(crate) use models::fallback_codex_models;

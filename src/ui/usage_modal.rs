@@ -99,10 +99,10 @@ pub fn render_usage_modal(
     state: &UsageModalState,
     theme: &Theme,
 ) {
-    let area = crate::ui::chrome::modal_rect(f.area(), 76, 76, 48, 14, 96, 26);
+    let area = crate::ui::chrome::modal_rect(f.area(), 90, 90, 48, 14, 88, 18);
     f.render_widget(Clear, area);
 
-    let outer = crate::ui::chrome::modal_block("Лимиты подписок (/usage)".to_string(), theme);
+    let outer = crate::ui::chrome::modal_block("Лимиты подписок".to_string(), theme);
 
     let inner = outer.inner(area);
     f.render_widget(outer, area);
@@ -124,7 +124,7 @@ pub fn render_usage_modal(
 
     // ---- Section 1: Gemini & Claude (AGY) ----
     let agy_st = if quota.agy_status.is_empty() {
-        "OK"
+        "нет данных"
     } else {
         &quota.agy_status
     };
@@ -149,7 +149,7 @@ pub fn render_usage_modal(
         theme,
     ));
     lines.push(Line::from(vec![
-        Span::styled("  Расход (логи)   : ", text_style),
+        Span::styled("  Расход по логам   ", text_style),
         Span::styled(
             format!(
                 "5ч {} ({} отв.)  ·  7д {} ({} отв.)",
@@ -166,7 +166,7 @@ pub fn render_usage_modal(
 
     // Claude pool in AGY
     lines.push(Line::from(Span::styled(
-        " ◆ Claude (пул AGY)",
+        " Claude / agy",
         Style::default().fg(orch_color).add_modifier(Modifier::BOLD),
     )));
     lines.push(render_remaining_row(
@@ -227,9 +227,9 @@ pub fn render_usage_modal(
     f.render_widget(Paragraph::new(visible), chunks[0]);
 
     let hint_txt = if max_scroll > 0 {
-        " ↑/↓: прокрутка · r: обновить · Esc/Enter: закрыть"
+        " ↑ ↓ Прокрутка    r Обновить    Esc Закрыть"
     } else {
-        " r: обновить · Esc/Enter: закрыть"
+        " r Обновить    Esc Закрыть"
     };
     let hint = Paragraph::new(truncate_chars(hint_txt, inner.width as usize)).style(muted);
     f.render_widget(hint, chunks[1]);

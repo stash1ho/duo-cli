@@ -63,21 +63,27 @@ impl DiffModalState {
 }
 
 pub fn render_diff_modal(f: &mut Frame, state: &DiffModalState, theme: &Theme) {
-    let area = centered_rect(86, 82, f.area());
+    let cap = state.current_entry().map_or(10, |e| {
+        e.diff.lines().take(f.area().height as usize).count() as u16 + 6
+    });
+    let mut area = centered_rect(86, 82, f.area());
+    let h = area.height.min(cap.max(10));
+    area.y += (area.height - h) / 2;
+    area.height = h;
     f.render_widget(Clear, area);
 
     let count = state.entries.len();
     let title = if state.loading {
-        "Diff изменений (загрузка...)".to_string()
+        "Изменения (загрузка...)".to_string()
     } else if let Some(cur) = state.current_entry() {
         format!(
-            "Diff изменений ({}/{}) · {}",
+            "Изменения ({}/{}) · {}",
             state.selected.min(count.saturating_sub(1)) + 1,
             count,
             truncate_chars(&cur.title, 38)
         )
     } else {
-        "Diff изменений (пусто)".to_string()
+        "Изменения (пусто)".to_string()
     };
 
     let block = crate::ui::chrome::modal_block(title, theme);
@@ -106,7 +112,7 @@ pub fn render_diff_modal(f: &mut Frame, state: &DiffModalState, theme: &Theme) {
             let short = e.title.split_whitespace().last().unwrap_or(&e.title);
             let active = i == state.selected;
             let st = if active {
-                Style::default()
+                crate::ui::components::selected(theme, true)
                     .fg(theme.c(&theme.accent))
                     .add_modifier(Modifier::BOLD)
             } else {

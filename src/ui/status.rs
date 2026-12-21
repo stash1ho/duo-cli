@@ -171,18 +171,18 @@ pub(super) fn render_status_bar(
     } else {
         (view.quota.agy_gemini_5h_rem, view.quota.agy_gemini_7d_rem)
     };
-    let agy_rem_str = if !view.quota.agy_status.is_empty() {
-        view.quota.agy_status.clone()
-    } else if let (Some(r5), Some(r7)) = (agy_r5, agy_r7) {
+    let agy_rem_str = if let (Some(r5), Some(r7)) = (agy_r5, agy_r7) {
         format!("5h:{r5:.0}% 7d:{r7:.0}%")
+    } else if !view.quota.agy_status.is_empty() {
+        view.quota.agy_status.clone()
     } else if view.quota.agy_5h_tokens > 0 {
         format!("5h:{}", format_tokens(view.quota.agy_5h_tokens))
     } else {
-        "OK".to_string()
+        "—".to_string()
     };
 
     let mut base_right_spans = vec![Span::styled(
-        view.safety.label().to_ascii_lowercase(),
+        view.safety.label(),
         Style::default()
             .fg(safety_color)
             .add_modifier(Modifier::BOLD),
@@ -228,7 +228,7 @@ pub(super) fn render_status_bar(
     }
 
     let base_right_w: usize = base_right_spans.iter().map(|s| s.content.width()).sum();
-    let inline_note = view.notice.map(str::to_string).or_else(|| {
+    let inline_note = {
         view.hovered_link.map(|u| {
             let act = match view.config.link_click_mode {
                 LinkClickMode::PlainClick => "Клик",
@@ -236,7 +236,7 @@ pub(super) fn render_status_bar(
             };
             format!("{act}: {}", markdown::short_link_label(u))
         })
-    });
+    };
     let mut right_spans = Vec::new();
     if let Some(msg) = inline_note {
         let min_left = if area.width >= 48 { 16 } else { 8 };
@@ -281,8 +281,12 @@ pub(super) fn render_status_bar(
         ));
     }
 
+    let model_label = super::components::clip(
+        &model_label,
+        left_budget.saturating_sub(used_mode + 3) as u16,
+    );
     let model_tok = format!(" · {model_label}");
-    if used_mode + model_tok.width() <= left_budget {
+    if !model_label.is_empty() && used_mode + model_tok.width() <= left_budget {
         used_mode += model_tok.width();
         mode_spans.push(Span::styled(" · ", Style::default().fg(t.c(&t.muted))));
         mode_spans.push(Span::styled(

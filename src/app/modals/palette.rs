@@ -1,3 +1,4 @@
+use crate::actions::action_availability;
 use crate::app::state::App;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -44,9 +45,14 @@ impl App {
                     &self.recent_actions,
                     &ctx,
                 );
-                self.modals.command_palette.close();
                 if let Some(id) = selected {
-                    self.execute_action(id);
+                    let snap = self.action_context_snapshot();
+                    if let Some(reason) = action_availability(id, &snap).disabled_reason() {
+                        self.set_notice(format!("Недоступно: {reason}"));
+                    } else {
+                        self.modals.command_palette.close();
+                        self.execute_action(id);
+                    }
                 }
             }
             KeyCode::Backspace => {

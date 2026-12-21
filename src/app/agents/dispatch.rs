@@ -37,7 +37,7 @@ impl App {
                         bash: true,
                     });
                     self.set_notice(format!(
-                        "Команда bash в очереди ({}) — выполнится после ответа (Alt+I: сразу)",
+                        "Команда bash в очереди ({}) — выполнится после ответа (/send-mode immediate)",
                         self.agent.queued_prompts.len()
                     ));
                 }
@@ -66,7 +66,7 @@ impl App {
                             bash: true,
                         });
                         self.set_notice(format!(
-                            "Команда bash в очереди ({}) — выполнится после ответа (Alt+I: сразу)",
+                            "Команда bash в очереди ({}) — выполнится после ответа (/send-mode immediate)",
                             self.agent.queued_prompts.len()
                         ));
                     }
@@ -117,7 +117,7 @@ impl App {
                     bash: false,
                 });
                 self.set_notice(format!(
-                    "Запрос в очереди ({}) — отправится после ответа (Alt+I: сразу)",
+                    "Запрос в очереди ({}) — отправится после ответа (/send-mode immediate)",
                     self.agent.queued_prompts.len()
                 ));
             }

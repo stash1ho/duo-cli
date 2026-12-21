@@ -124,6 +124,10 @@ impl ThemePickerState {
         self.editing_hex = false;
         self.hex_buf.clear();
         self.active_tab = match current.preset {
+            ThemePreset::Daylight => {
+                self.selected = 3;
+                ThemePickerTab::Presets
+            }
             ThemePreset::Codex => {
                 self.selected = 1;
                 ThemePickerTab::Presets
@@ -141,7 +145,7 @@ impl ThemePickerState {
 
     pub fn item_count(tab: ThemePickerTab) -> usize {
         match tab {
-            ThemePickerTab::Presets => 3,
+            ThemePickerTab::Presets => 4,
             ThemePickerTab::Colors => COLOR_SLOTS.len(),
             ThemePickerTab::Markdown => 4,
             ThemePickerTab::Layout => 5,
@@ -220,6 +224,7 @@ impl ThemePickerState {
                 let preset = match self.selected {
                     1 => ThemePreset::Codex,
                     2 => ThemePreset::Agy,
+                    3 => ThemePreset::Daylight,
                     _ => ThemePreset::Midnight,
                 };
                 *theme = Theme::from_preset(preset);
@@ -277,11 +282,18 @@ impl ThemePickerState {
 }
 
 pub fn render_theme_picker_modal(f: &mut Frame, state: &ThemePickerState, theme: &Theme) {
-    let area = crate::ui::chrome::modal_rect(f.area(), 82, 74, 52, 16, 112, 30);
+    let area = crate::ui::chrome::modal_rect(
+        f.area(),
+        90,
+        90,
+        52,
+        10,
+        98,
+        (ThemePickerState::item_count(state.active_tab) as u16 + 7).min(30),
+    );
     f.render_widget(Clear, area);
 
-    let block =
-        crate::ui::chrome::modal_block(format!("Тема и интерфейс · [{}]", theme.name), theme);
+    let block = crate::ui::chrome::modal_block(format!("Оформление   ·   {}", theme.name), theme);
 
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -317,7 +329,7 @@ pub fn render_theme_picker_modal(f: &mut Frame, state: &ThemePickerState, theme:
             let presets = [
                 (
                     "Midnight Minimal",
-                    "Тёмно-синий стиль duo с обтекаемыми полосами",
+                    "Тёмный фон, мягкие синие и мятные акценты",
                     ThemePreset::Midnight,
                 ),
                 (
@@ -329,6 +341,11 @@ pub fn render_theme_picker_modal(f: &mut Frame, state: &ThemePickerState, theme:
                     "AGY",
                     "Угольный фон, разделители ──, синий код без плашек, статус справа",
                     ThemePreset::Agy,
+                ),
+                (
+                    "Daylight",
+                    "Светлый фон и синие акценты",
+                    ThemePreset::Daylight,
                 ),
             ];
             presets
@@ -416,6 +433,12 @@ pub fn render_theme_picker_modal(f: &mut Frame, state: &ThemePickerState, theme:
         }
     };
 
+    let mut rows = rows;
+    let visible = chunks[1].height as usize;
+    let idx = state.selected.min(visible.saturating_sub(1));
+    if let Some(line) = rows.get_mut(idx) {
+        line.style = crate::ui::components::selected(theme, true);
+    }
     f.render_widget(Paragraph::new(rows), chunks[1]);
 
     let footer_line = if state.editing_hex {
@@ -439,7 +462,7 @@ pub fn render_theme_picker_modal(f: &mut Frame, state: &ThemePickerState, theme:
         let hint = if state.active_tab == ThemePickerTab::Colors {
             " Tab/1-4: раздел · ↑/↓: выбор · ←/→: палитра · e: #hex · Enter: сохранить · Esc: отмена"
         } else if state.active_tab == ThemePickerTab::Presets {
-            " Tab/1-4: раздел · ↑/↓/Space: примерить пресет · Enter: сохранить · Esc: отмена"
+            " ↑ ↓ Примерить    Tab Раздел    Enter Сохранить    Esc Отмена"
         } else {
             " Tab/1-4: раздел · ↑/↓: выбор · ←/→/Space: переключить · Enter: сохранить · Esc: отмена"
         };

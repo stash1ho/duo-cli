@@ -1,9 +1,10 @@
 use crate::app::state::{App, SelectionTarget, TextSelection};
 use crate::config::LinkClickMode;
 use crate::platform::spawn_open_link;
+use crate::ui::components::Hit;
 use crate::ui::keys_modal::KeysTab;
 use crate::ui::markdown::short_link_label;
-use crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
 
 impl App {
     pub(in crate::app) fn update_hovered_link(&mut self) {
@@ -13,13 +14,42 @@ impl App {
 
     pub(super) fn handle_mouse(&mut self, m: crossterm::event::MouseEvent) {
         self.viewport.mouse_pos = Some((m.column, m.row));
-        let modal_open = self.modals.chat_list.open
+        let modal_open = self.modals.any_modal_open();
+        if self.modals.confirmation.is_some()
+            || self.modals.chat_list.open
             || self.modals.model_picker.open
-            || self.modals.theme_picker.open
             || self.modals.settings_modal.open
-            || self.modals.diff_modal.open
-            || self.modals.keys_modal.open
-            || self.modals.command_palette.open;
+        {
+            let down = match m.kind {
+                MouseEventKind::ScrollUp => Some(false),
+                MouseEventKind::ScrollDown => Some(true),
+                _ => None,
+            };
+            if let Some(down) = down {
+                let key = if down { KeyCode::Down } else { KeyCode::Up };
+                self.handle_key(KeyEvent::from(key));
+                self.needs_redraw = true;
+            } else if matches!(
+                m.kind,
+                MouseEventKind::Down(MouseButton::Left | MouseButton::Right)
+            ) {
+                let right = m.kind == MouseEventKind::Down(MouseButton::Right);
+                let target = self
+                    .viewport
+                    .hits
+                    .iter()
+                    .rev()
+                    .find(|(rect, _)| rect.contains((m.column, m.row).into()))
+                    .map(|(_, hit)| *hit);
+                if let Some(hit) = target {
+                    if !right || matches!(hit, Hit::Chat(_)) {
+                        self.modal_click(hit, right);
+                        self.needs_redraw = true;
+                    }
+                }
+            }
+            return;
+        }
         let overlay_open = self.modals.usage_modal.open || self.modals.any_prompt_overlay_open();
         match m.kind {
             MouseEventKind::Moved => {
@@ -127,6 +157,86 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn modal_click(&mut self, hit: Hit, right: bool) {
+        let key = match hit {
+            Hit::Chat(i) => {
+                let s = &mut self.modals.chat_list;
+                let repeat = i == s.selected;
+                s.selected = i;
+                if right {
+                    Some(KeyCode::F(3))
+                } else if repeat {
+                    Some(KeyCode::Enter)
+                } else {
+                    None
+                }
+            }
+            Hit::Menu(i) => {
+                self.modals.chat_list.menu = Some(i);
+                Some(KeyCode::Enter)
+            }
+            Hit::Filter(kind) => {
+                let s = &mut self.modals.chat_list;
+                s.kind_filter = kind;
+                s.selected = 0;
+                s.reindex();
+                None
+            }
+            Hit::More => Some(KeyCode::F(3)),
+            Hit::Scope => Some(KeyCode::Tab),
+            Hit::Provider(agent) => {
+                self.modals.model_picker.switch(agent);
+                None
+            }
+            Hit::Model(i) => {
+                self.modals.model_picker.select(i);
+                None
+            }
+            Hit::Effort(i) => {
+                let s = &mut self.modals.model_picker;
+                if s.active_tab == crate::types::AgentKind::Gemini {
+                    s.agy_effort_idx = i
+                } else {
+                    s.codex_effort_idx = i
+                }
+                None
+            }
+            Hit::Role(field) => {
+                let s = &mut self.modals.model_picker;
+                s.orch_focus = field;
+                s.cycle_focused_orchestrator(true);
+                None
+            }
+            Hit::Tab(tab) => {
+                self.modals.settings_modal.set_tab(tab);
+                None
+            }
+            Hit::Setting(i) => {
+                let s = &mut self.modals.settings_modal;
+                let repeat = s.selected == i;
+                s.selected = i;
+                if !repeat {
+                    None
+                } else if s.selected_action().is_some() {
+                    Some(KeyCode::Enter)
+                } else {
+                    Some(KeyCode::Right)
+                }
+            }
+            Hit::Apply => Some(KeyCode::Enter),
+            Hit::Cancel => Some(KeyCode::Esc),
+            Hit::Confirm(yes) => Some(if yes {
+                KeyCode::Char('y')
+            } else {
+                KeyCode::Esc
+            }),
+        };
+        self.viewport.hits.clear();
+        if let Some(code) = key {
+            self.handle_key(KeyEvent::from(code));
         }
     }
 

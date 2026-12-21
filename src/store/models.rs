@@ -41,7 +41,7 @@ pub(crate) fn load_codex_models() -> Vec<ModelOption> {
         let default_effort = item
             .get("default_reasoning_level")
             .and_then(|v| v.as_str())
-            .unwrap_or("high")
+            .unwrap_or_default()
             .to_string();
         let efforts: Vec<String> = item
             .get("supported_reasoning_levels")
@@ -51,15 +51,7 @@ pub(crate) fn load_codex_models() -> Vec<ModelOption> {
                     .filter_map(|e| e.get("effort").and_then(|s| s.as_str()).map(String::from))
                     .collect()
             })
-            .filter(|v: &Vec<String>| !v.is_empty())
-            .unwrap_or_else(|| {
-                vec![
-                    "low".to_string(),
-                    "medium".to_string(),
-                    "high".to_string(),
-                    "xhigh".to_string(),
-                ]
-            });
+            .unwrap_or_default();
         models.push(ModelOption {
             id: slug.to_string(),
             display_name: display,
@@ -74,7 +66,7 @@ pub(crate) fn load_codex_models() -> Vec<ModelOption> {
     }
 }
 
-fn fallback_codex_models() -> Vec<ModelOption> {
+pub(crate) fn fallback_codex_models() -> Vec<ModelOption> {
     vec![
         ModelOption {
             id: "gpt-6.2-sol".into(),

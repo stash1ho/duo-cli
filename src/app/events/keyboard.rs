@@ -8,6 +8,16 @@ const CTRL_C_QUIT_WINDOW: Duration = Duration::from_millis(2500);
 
 impl App {
     pub(in crate::app) fn handle_key(&mut self, key: KeyEvent) {
+        self.viewport.hits.clear();
+        if self.modals.confirmation.is_some()
+            && key.code != KeyCode::F(10)
+            && !(key.modifiers == KeyModifiers::CONTROL
+                && matches!(key.code, KeyCode::Char('q' | 'й')))
+        {
+            self.ctrl_c_armed_at = None;
+            self.confirmation_key(key);
+            return;
+        }
         // Key-capture mode inside /keys intercepts every key, including Ctrl+Q/Ctrl+C/F1,
         // so the user cannot accidentally quit while recording a shortcut.
         if self.modals.keys_modal.open && self.modals.keys_modal.is_capturing() {
@@ -100,11 +110,11 @@ impl App {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             if let KeyCode::Char(c) = key.code {
                 let lc = c.to_lowercase().next().unwrap_or(c);
-                if matches!(lc, 'q' | 'й') {
+                if key.modifiers == KeyModifiers::CONTROL && matches!(lc, 'q' | 'й') {
                     self.should_quit = true;
                     return true;
                 }
-                if matches!(lc, 'c' | 'с') {
+                if !key.modifiers.contains(KeyModifiers::ALT) && matches!(lc, 'c' | 'с') {
                     let is_shift =
                         key.modifiers.contains(KeyModifiers::SHIFT) || matches!(c, 'C' | 'С');
                     if let Some(sel) = self.selection.mouse.take() {
@@ -124,9 +134,7 @@ impl App {
                         return true;
                     }
                     if is_shift {
-                        self.ctrl_c_armed_at = None;
-                        self.copy_last_reply_to_clipboard();
-                        return true;
+                        return false;
                     }
                     // Safe cascade: never lose modal edits, active generation, or user draft on first Ctrl+C.
                     if self.cancel_top_modal_or_overlay_on_ctrl_c() {
@@ -141,7 +149,9 @@ impl App {
                     if self.agent.is_busy() {
                         self.ctrl_c_armed_at = None;
                         self.cancel_active();
-                        self.set_notice("Генерация остановлена · Ctrl+C ещё раз для выхода");
+                        self.set_notice(
+                            "Генерация остановлена · Для выхода нажмите Ctrl+C дважды за 2,5 с",
+                        );
                         return true;
                     }
                     if self
@@ -243,9 +253,6 @@ impl App {
                 self.config.keymap_profile,
                 &self.config.custom_keybinds,
             ) {
-                // Skip ClearAttachments when nothing is attached only if Ctrl+X was pressed?
-                // Actually showing the clear notice via execute_action is explicit; keep clean.
-                // Wait: for CycleChatMode (Shift+Tab) silently ignore when busy without spam.
                 if action == ActionId::CycleChatMode && self.agent.is_busy() {
                     return true;
                 }

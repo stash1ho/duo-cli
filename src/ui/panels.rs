@@ -10,57 +10,34 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
-pub(super) fn render_search_bar(f: &mut Frame, area: Rect, sr: &ChatSearchView<'_>, t: &Theme) {
-    if area.height == 0 || area.width < 12 {
-        return;
-    }
-    let bg = t.c(&t.surface);
-    let count_str = if sr.total == 0 {
-        if sr.query.is_empty() {
-            String::new()
-        } else {
-            "  0/0".to_string()
-        }
+pub(super) fn render_search_bar(
+    f: &mut Frame,
+    a: Rect,
+    s: &ChatSearchView<'_>,
+    t: &Theme,
+) -> Option<(u16, u16)> {
+    use super::components::{cols, search};
+    let count = if s.total == 0 {
+        "0/0".into()
     } else {
-        format!("  {}/{}", sr.current + 1, sr.total)
+        format!("{}/{}", s.current + 1, s.total)
     };
-    let hint = if sr.typing {
-        "  Enter/↓: след · ↑: пред · Tab: к тексту · Esc"
-    } else {
-        "  n/↓: след · N/↑: пред · /: ввод · Esc"
-    };
-    let head = " Поиск: ";
-    let avail = (area.width as usize)
-        .saturating_sub(head.width() + count_str.width() + hint.width() + 2)
-        .max(4);
-    let spans = vec![
-        Span::styled(
-            head,
-            Style::default()
-                .fg(t.c(&t.accent))
-                .bg(bg)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            truncate_chars(sr.query, avail),
-            Style::default().fg(t.c(&t.text)).bg(bg),
-        ),
-        Span::styled(
-            count_str,
-            Style::default()
-                .fg(if sr.total == 0 && !sr.query.is_empty() {
-                    t.c(&t.err_color)
-                } else {
-                    t.c(&t.ok_color)
-                })
-                .bg(bg),
-        ),
-        Span::styled(hint, Style::default().fg(t.c(&t.muted)).bg(bg)),
-    ];
+    let w = (count.width() as u16 + 2).min(a.width / 3);
     f.render_widget(
-        Paragraph::new(Line::from(spans)).style(Style::default().bg(bg)),
-        area,
+        Paragraph::new(count)
+            .centered()
+            .style(Style::default().fg(t.c(&t.accent)).bg(t.c(&t.selection_bg))),
+        cols(a, a.width - w, w),
     );
+    search(
+        f,
+        cols(a, 0, a.width - w),
+        "Поиск",
+        s.query,
+        "Текст в переписке",
+        s.typing,
+        t,
+    )
 }
 
 pub(super) fn render_tasks_panel(f: &mut Frame, area: Rect, view: &UiView<'_>) {
@@ -83,7 +60,7 @@ pub(super) fn render_tasks_panel(f: &mut Frame, area: Rect, view: &UiView<'_>) {
     let bg = t.c(&t.bg);
     let max_w = area.width.saturating_sub(2) as usize;
     let mut out_lines: Vec<Line<'static>> = Vec::new();
-    let label_core = format!("{done_cnt}/{total} steps");
+    let label_core = format!("Шаги   {done_cnt}/{total}");
     let shimmer_full = if let Some(step) = active_step {
         let step_avail = max_w.saturating_sub(label_core.width() + 8);
         if step_avail > 4 {
@@ -114,7 +91,7 @@ pub(super) fn render_tasks_panel(f: &mut Frame, area: Rect, view: &UiView<'_>) {
             false,
         ));
     } else {
-        let clipped_head = truncate_chars(&format!(" ⠿ {shimmer_full}"), max_w);
+        let clipped_head = truncate_chars(&format!(" {shimmer_full}"), max_w);
         used = clipped_head.width();
         head_spans.push(Span::styled(
             clipped_head,
@@ -124,12 +101,18 @@ pub(super) fn render_tasks_panel(f: &mut Frame, area: Rect, view: &UiView<'_>) {
                 .add_modifier(Modifier::BOLD),
         ));
     }
+    let key = crate::actions::effective_primary_key(
+        crate::actions::ActionId::ToggleTasks,
+        view.config.keymap_profile,
+        &view.config.custom_keybinds,
+    )
+    .unwrap_or_else(|| "/tasks".into());
     let toggle_hint = if t.tasks_style == TasksStyle::Compact {
-        ""
+        String::new()
     } else if view.tasks_expanded {
-        "  (Ctrl+G — свернуть)"
+        format!("   {key} свернуть")
     } else {
-        "  (Ctrl+G — развернуть)"
+        format!("   {key} развернуть")
     };
     if !toggle_hint.is_empty() && used + toggle_hint.width() <= max_w {
         head_spans.push(Span::styled(
@@ -141,7 +124,7 @@ pub(super) fn render_tasks_panel(f: &mut Frame, area: Rect, view: &UiView<'_>) {
 
     if area.height > 1 && view.tasks_expanded && t.tasks_style == TasksStyle::Expanded {
         let max_rows = (area.height - 1) as usize;
-        for (i, step) in view.tasks.iter().take(max_rows).enumerate() {
+        for step in view.tasks.iter().take(max_rows) {
             let (glyph, g_col) = match step.status {
                 TaskStatus::Done => ("✓ ", t.c(&t.ok_color)),
                 TaskStatus::InProgress => ("◐ ", t.c(&t.warn_color)),
@@ -149,7 +132,7 @@ pub(super) fn render_tasks_panel(f: &mut Frame, area: Rect, view: &UiView<'_>) {
                 TaskStatus::Failed => ("✗ ", t.c(&t.err_color)),
                 TaskStatus::Skipped => ("– ", t.c(&t.muted)),
             };
-            let prefix = if i == 0 { "  └ " } else { "    " };
+            let prefix = "    ";
             let title_style = match step.status {
                 TaskStatus::InProgress => Style::default().fg(t.c(&t.warn_color)).bg(bg),
                 TaskStatus::Pending => Style::default().fg(t.c(&t.text)).bg(bg),
@@ -226,8 +209,10 @@ pub(super) fn render_pinned_thinking_bar(f: &mut Frame, area: Rect, view: &UiVie
         .map(|tps| format!(" · {tps:.1} tok/s"))
         .unwrap_or_default();
 
-    let send_part = format!(" · Alt+I: {}", view.config.busy_send_mode.short_label());
-    let suffix = format!(" ({secs}s{tps_part}{send_part} · Esc — стоп)");
+    let suffix = format!(
+        "   {secs} с{tps_part}   ·   {}   ·   Esc стоп",
+        view.config.busy_send_mode.short_label()
+    );
     let label_budget = (area.width as usize)
         .saturating_sub(3 + suffix.width())
         .max(6);
@@ -278,7 +263,7 @@ pub(super) fn render_pending_images_bar(
     let max_names = area.width.saturating_sub(32).max(8) as usize;
     let line = Line::from(vec![
         Span::styled(
-            format!(" 🖼 Фото ({}): ", images.len()),
+            format!(" Изображения ({}): ", images.len()),
             Style::default()
                 .fg(theme.c(&theme.accent))
                 .add_modifier(Modifier::BOLD),
@@ -288,7 +273,7 @@ pub(super) fn render_pending_images_bar(
             Style::default().fg(theme.c(&theme.text)),
         ),
         Span::styled(
-            "  ·  Ctrl+X — очистить",
+            "  ·  /img clear",
             Style::default().fg(theme.c(&theme.muted)),
         ),
     ]);

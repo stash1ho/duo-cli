@@ -34,8 +34,8 @@ impl App {
             }
             KeyCode::Char(c) if is_press => {
                 let lc = c.to_lowercase().next().unwrap_or(c);
-                if let Some(d) = lc.to_digit(10) {
-                    let idx = (d as usize).saturating_sub(1);
+                if let Some(d @ 1..=9) = lc.to_digit(10) {
+                    let idx = d as usize - 1;
                     if let Some(opt) = overlay.req.options.get(idx) {
                         let _ = overlay.req.responder.send(Some(opt.id.clone()));
                         return;

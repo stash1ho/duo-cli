@@ -13,6 +13,7 @@ use unicode_width::UnicodeWidthStr;
 
 impl App {
     fn apply_render_result(&mut self, feed_res: crate::ui::FeedRenderResult) {
+        self.viewport.hits = feed_res.hits;
         self.viewport.apply_feed_geometry(
             feed_res.links,
             feed_res.copy_blocks,
@@ -192,6 +193,7 @@ impl App {
             .map(|s| (s.start, s.end));
         let input_key_selection = self.input_selected_bounds();
         let view = UiView {
+            confirmation: self.modals.confirmation,
             thread: &self.thread,
             thread_rev: Some(self.thread.rev()),
             mode: self.mode,

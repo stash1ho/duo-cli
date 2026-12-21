@@ -21,6 +21,7 @@ impl App {
                 self.needs_redraw = true;
             }
             Event::Resize(_, _) => {
+                self.viewport.hits.clear();
                 self.needs_redraw = true;
             }
             Event::Mouse(m) => self.handle_mouse(m),

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 pub enum ThemePreset {
     #[default]
     Midnight,
+    Daylight,
     Codex,
     Agy,
     Custom,
@@ -18,6 +19,7 @@ impl ThemePreset {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Midnight => "Midnight Minimal",
+            Self::Daylight => "Daylight",
             Self::Codex => "Codex",
             Self::Agy => "AGY",
             Self::Custom => "Custom",
@@ -234,7 +236,7 @@ fn default_hover_bg() -> String {
 }
 
 fn default_selection_bg() -> String {
-    "#2b3b5b".to_string()
+    "#2d4261".to_string()
 }
 
 /// Customizable visual theme stored in `~/.config/duo/theme.toml`.
@@ -296,24 +298,24 @@ impl Theme {
                 name: preset.label().to_string(),
                 preset,
                 rounded_borders: true,
-                bg: "#11131a".to_string(),
-                surface: "#181b24".to_string(),
+                bg: "#10131b".to_string(),
+                surface: "#191f2c".to_string(),
                 border: "#2e3446".to_string(),
-                border_active: "#7aa2f7".to_string(),
+                border_active: "#617da5".to_string(),
                 text: "#e2e8f0".to_string(),
-                muted: "#7f8799".to_string(),
-                accent: "#7aa2f7".to_string(),
+                muted: "#a3aec2".to_string(),
+                accent: "#94bafc".to_string(),
                 hover_bg: "#2e3446".to_string(),
-                selection_bg: "#2b3b5b".to_string(),
+                selection_bg: "#2d4261".to_string(),
                 gemini_color: "#60a5fa".to_string(),
-                gpt_color: "#34d399".to_string(),
-                orch_color: "#c084fc".to_string(),
+                gpt_color: "#65d8ba".to_string(),
+                orch_color: "#c4a4fa".to_string(),
                 user_color: "#fbbf24".to_string(),
                 tool_color: "#94a3b8".to_string(),
                 code_bg: "#1b2030".to_string(),
                 code_fg: "#cbd5e1".to_string(),
                 code_border: "#3b4261".to_string(),
-                ok_color: "#34d399".to_string(),
+                ok_color: "#65d8ba".to_string(),
                 warn_color: "#fbbf24".to_string(),
                 err_color: "#f87171".to_string(),
                 gemini_icon: "✦".to_string(),
@@ -330,6 +332,31 @@ impl Theme {
                 status_layout: StatusBarLayout::Split,
                 tasks_style: TasksStyle::Expanded,
                 color_cache: HashMap::new(),
+            },
+            ThemePreset::Daylight => Self {
+                name: preset.label().into(),
+                preset,
+                bg: "#f6f7fb".into(),
+                surface: "#ffffff".into(),
+                border: "#c8d1df".into(),
+                border_active: "#7792b6".into(),
+                text: "#243044".into(),
+                muted: "#52647c".into(),
+                accent: "#285dbc".into(),
+                hover_bg: "#ebf1fa".into(),
+                selection_bg: "#d9e8fc".into(),
+                gemini_color: "#2b57b5".into(),
+                gpt_color: "#006d59".into(),
+                orch_color: "#7941b4".into(),
+                user_color: "#895007".into(),
+                tool_color: "#50627b".into(),
+                code_bg: "#e7edf5".into(),
+                code_fg: "#193452".into(),
+                code_border: "#b7c7da".into(),
+                ok_color: "#006d59".into(),
+                warn_color: "#895007".into(),
+                err_color: "#b32841".into(),
+                ..Self::from_preset(ThemePreset::Midnight)
             },
             ThemePreset::Codex => Self {
                 name: "Codex".to_string(),

@@ -1,6 +1,6 @@
 use crate::complete::{CompletionKind, CompletionState};
 use crate::theme::Theme;
-use crate::types::truncate_chars;
+
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -16,8 +16,8 @@ pub(in crate::ui) fn render_completion_box(
     border_type: BorderType,
 ) {
     let title = match completion.kind {
-        CompletionKind::Command => " Команды (Tab — вставить · ↑/↓ — выбор · Esc — скрыть) ",
-        CompletionKind::File => " Файлы @ (Tab — вставить · ↑/↓ — выбор · Esc — скрыть) ",
+        CompletionKind::Command => " Команды ",
+        CompletionKind::File => " Файлы @ ",
     };
 
     let block = Block::default()
@@ -58,7 +58,7 @@ pub(in crate::ui) fn render_completion_box(
                 theme.c(&theme.accent)
             };
             let bg = if is_sel {
-                theme.c(&theme.border)
+                theme.c(&theme.selection_bg)
             } else {
                 theme.c(&theme.surface)
             };
@@ -67,7 +67,7 @@ pub(in crate::ui) fn render_completion_box(
                 primary_style = primary_style.add_modifier(Modifier::BOLD);
             }
             let desc_style = Style::default().fg(theme.c(&theme.muted)).bg(bg);
-            let disp = truncate_chars(&item.display, 24);
+            let disp = crate::ui::components::clip(&item.display, 24);
             let pad = " ".repeat(26usize.saturating_sub(disp.width()));
 
             Line::from(vec![
@@ -76,6 +76,7 @@ pub(in crate::ui) fn render_completion_box(
                 Span::styled(pad, desc_style),
                 Span::styled(format!(" {}", item.description), desc_style),
             ])
+            .style(Style::default().bg(bg))
         })
         .collect();
 
