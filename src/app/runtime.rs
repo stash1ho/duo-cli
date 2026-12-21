@@ -167,6 +167,7 @@ impl App {
     }
 
     pub(in crate::app) async fn shutdown_persistence(&mut self) -> Result<(), Vec<String>> {
+        self.cleanup_unsent_draft_attachments();
         let mut errors = Vec::new();
         if !is_empty_thread(&self.thread) {
             if let Err(e) = self.history.save_thread(self.thread.clone()) {

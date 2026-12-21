@@ -6,6 +6,7 @@ use crate::types::{truncate_chars, ChatListEntry, ChatMessage, ChatMode, DuoThre
 
 impl App {
     pub(in crate::app) fn resume_by_id(&mut self, id: &str) {
+        self.clear_pending_images();
         let mode_override = self.explicit_mode.take();
         if let Some(mut t) = self.history.load_duo_thread(id) {
             let synced = sync_thread_with_native(&mut t);
@@ -58,7 +59,7 @@ impl App {
         }
         self.spawn_save_thread();
         self.modals.clear_overlays();
-        self.input.pending_images.clear();
+        self.clear_pending_images();
         self.set_bash_mode(false);
         self.viewport.clear_cache();
         let mode_override = self.explicit_mode.take();
@@ -77,7 +78,7 @@ impl App {
                 self.reload_project_config(false);
                 self.skills = discover_local_skills(&self.thread.workspace);
                 self.tasks.clear();
-                self.input.pending_images.clear();
+                self.clear_pending_images();
                 self.agent.queued_prompts.clear();
                 self.selection.mouse = None;
                 self.close_search();
@@ -141,7 +142,7 @@ impl App {
             .replace(DuoThread::new(self.thread.workspace.clone()));
         self.set_bash_mode(false);
         self.modals.clear_overlays();
-        self.input.pending_images.clear();
+        self.clear_pending_images();
         self.agent.queued_prompts.clear();
         self.tasks.clear();
         match self.config.new_chat_mode {

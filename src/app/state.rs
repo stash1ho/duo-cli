@@ -73,6 +73,13 @@ pub(super) struct ActivePlanConfirmOverlay {
     pub(super) revision_buf: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClipboardPasteContext {
+    pub(crate) req_id: u64,
+    pub(crate) thread_id: String,
+    pub(crate) input_epoch: u64,
+}
+
 pub(crate) enum AppEvent {
     SingleBackend(u64, AgentKind, BackendEvent),
     Orch(u64, OrchEvent),
@@ -89,8 +96,8 @@ pub(crate) enum AppEvent {
         items: Vec<CompletionItem>,
     },
     ClipboardPasted {
-        image: Option<Vec<u8>>,
-        text: Option<String>,
+        ctx: ClipboardPasteContext,
+        payload: crate::platform::ClipboardReadResult,
     },
     DiffLoaded {
         req_id: u64,
@@ -141,7 +148,10 @@ pub(super) struct InputState {
     pub(super) history_draft: Option<Vec<String>>,
     pub(super) completion: CompletionState,
     pub(super) completion_req_id: u64,
+    pub(super) paste_req_id: u64,
+    pub(super) input_epoch: u64,
     pub(super) pending_images: Vec<String>,
+    pub(super) draft_attachments: std::collections::HashSet<String>,
     pub(super) bash_mode: bool,
 }
 
@@ -549,7 +559,10 @@ impl App {
                 history_draft: None,
                 completion: CompletionState::default(),
                 completion_req_id: 0,
+                paste_req_id: 0,
+                input_epoch: 0,
                 pending_images: Vec::new(),
+                draft_attachments: std::collections::HashSet::new(),
                 bash_mode: false,
             },
             scroll: ScrollState::default(),
@@ -676,7 +689,10 @@ impl App {
                 history_draft: None,
                 completion: CompletionState::default(),
                 completion_req_id: 0,
+                paste_req_id: 0,
+                input_epoch: 0,
                 pending_images: Vec::new(),
+                draft_attachments: std::collections::HashSet::new(),
                 bash_mode: false,
             },
             scroll: ScrollState::default(),

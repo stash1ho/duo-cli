@@ -2,7 +2,8 @@ use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
@@ -22,6 +23,8 @@ pub(crate) enum BoundedCmdError {
 
 const READ_CHUNK_BYTES: usize = 8192;
 const SYNC_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const SYNC_READER_JOIN_GRACE: Duration = Duration::from_millis(50);
+const SYNC_KILL_WAIT_GRACE: Duration = Duration::from_millis(200);
 
 #[cfg(unix)]
 async fn kill_pgid_async(pid: u32) {
@@ -175,15 +178,24 @@ pub(crate) fn run_command_bounded_sync(
 
     let stdout = child.stdout.take();
     let (tx, rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled_r = Arc::clone(&cancelled);
     let reader_handle = std::thread::spawn(move || {
         let mut buf = Vec::new();
         let mut truncated = false;
         if let Some(mut out) = stdout {
             let mut chunk = [0u8; READ_CHUNK_BYTES];
             loop {
+                if cancelled_r.load(Ordering::Acquire) {
+                    break;
+                }
                 match out.read(&mut chunk) {
                     Ok(0) => break,
                     Ok(n) => {
+                        if cancelled_r.load(Ordering::Acquire) {
+                            break;
+                        }
                         let remaining = max_stdout_bytes.saturating_sub(buf.len());
                         if n > remaining {
                             buf.extend_from_slice(&chunk[..remaining]);
@@ -197,7 +209,12 @@ pub(crate) fn run_command_bounded_sync(
             }
             drop(out);
         }
-        let _ = tx.send((buf, truncated));
+        if !cancelled_r.load(Ordering::Acquire) {
+            let _ = tx.send((buf, truncated));
+        } else {
+            drop(buf);
+        }
+        let _ = done_tx.send(());
     });
 
     let deadline = Instant::now() + timeout;
@@ -224,11 +241,13 @@ pub(crate) fn run_command_bounded_sync(
             if truncated {
                 let _ = child.kill();
             }
-            let status = wait_sync_with_deadline(
-                &mut child,
-                deadline.max(Instant::now() + Duration::from_secs(1)),
-            )?;
-            let _ = reader_handle.join();
+            let wait_deadline = if truncated {
+                Instant::now() + Duration::from_secs(1)
+            } else {
+                deadline.max(Instant::now() + Duration::from_millis(250))
+            };
+            let status = wait_sync_with_deadline(&mut child, wait_deadline)?;
+            join_reader_bounded(reader_handle, done_rx, &cancelled);
             Ok(BoundedOutput {
                 status,
                 stdout: stdout_buf,
@@ -236,10 +255,31 @@ pub(crate) fn run_command_bounded_sync(
             })
         }
         Err(err) => {
+            cancelled.store(true, Ordering::Release);
+            drop(rx);
+            // Only kill the child process directly owned by Duo.
             let _ = child.kill();
-            let _ = child.wait();
-            let _ = reader_handle.join();
+            let _ = wait_sync_with_deadline(&mut child, Instant::now() + SYNC_KILL_WAIT_GRACE);
+            join_reader_bounded(reader_handle, done_rx, &cancelled);
             Err(err)
+        }
+    }
+}
+
+fn join_reader_bounded(
+    handle: std::thread::JoinHandle<()>,
+    done_rx: mpsc::Receiver<()>,
+    cancelled: &AtomicBool,
+) {
+    match done_rx.recv_timeout(SYNC_READER_JOIN_GRACE) {
+        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+            let _ = handle.join();
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            // An unowned process still holds the pipe write end open; detach instead of hanging.
+            cancelled.store(true, Ordering::Release);
+            drop(done_rx);
+            drop(handle);
         }
     }
 }
@@ -444,5 +484,56 @@ exec sleep 60
         assert!(cap_res.truncated);
         assert_eq!(cap_res.stdout.len(), 4096);
         assert!(cap_res.stdout.iter().all(|&b| b == b'b'));
+    }
+
+    #[test]
+    fn bounded_command_sync_does_not_hang_when_external_process_holds_stdout() {
+        let dir =
+            std::env::temp_dir().join(format!("duo-proc-sync-holder-{}", uuid::Uuid::new_v4()));
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let fixture = Fixture(dir);
+        let holder_pid_path = fixture.0.join("holder.pid");
+        let _guard = PidFileGuard::new(holder_pid_path.clone());
+        let holder_str = holder_pid_path.display().to_string();
+        let script = r#"
+sleep 60 &
+printf '%s\n' "$!" > "$1.tmp" && mv "$1.tmp" "$1"
+while [ ! -s "$1" ]; do :; done
+exec sleep 60
+"#;
+
+        let started = Instant::now();
+        let res = run_command_bounded_sync(
+            OsStr::new("/bin/sh"),
+            &["-c", script, "sh", &holder_str],
+            Duration::from_millis(150),
+            4096,
+        );
+        let elapsed = started.elapsed();
+
+        assert!(matches!(res, Err(BoundedCmdError::TimedOut)));
+        assert!(
+            elapsed < Duration::from_millis(1500),
+            "run_command_bounded_sync hung for {elapsed:?}"
+        );
+
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let raw_pid = loop {
+            if let Ok(s) = fs::read_to_string(&holder_pid_path) {
+                if !s.trim().is_empty() {
+                    break s;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "holder.pid was not written before deadline"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let holder_pid: u32 = raw_pid.trim().parse().expect("valid holder pid");
+        assert!(
+            is_pid_alive(holder_pid),
+            "unowned background process {holder_pid} should still be alive"
+        );
     }
 }

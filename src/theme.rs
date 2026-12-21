@@ -471,14 +471,12 @@ impl Theme {
 
     pub fn save(&self) -> std::io::Result<()> {
         let path = Self::config_path();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let serialized = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         let header = "# Тема оформления duo (~/.config/duo/theme.toml)\n# Настраивается через /theme в чате или вручную.\n\n";
-        let tmp = path.with_extension("toml.tmp");
-        fs::write(&tmp, format!("{header}{serialized}"))?;
-        fs::rename(&tmp, &path)
+        crate::platform::write_private_file_atomic(
+            &path,
+            format!("{header}{serialized}").as_bytes(),
+        )
     }
 
     pub fn c(&self, value: &str) -> Color {

@@ -240,6 +240,7 @@ impl App {
 
     pub(in crate::app) fn take_input_text(&mut self) -> String {
         self.selection.input_anchor = None;
+        self.invalidate_pending_paste();
         self.input.take_text()
     }
 }

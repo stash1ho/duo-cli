@@ -124,6 +124,7 @@ impl App {
 
     pub(in crate::app) fn set_bash_mode(&mut self, active: bool) {
         if self.input.bash_mode != active {
+            self.invalidate_pending_paste();
             self.input.bash_mode = active;
             self.reset_history_nav();
         }

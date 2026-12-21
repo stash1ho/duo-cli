@@ -8,6 +8,7 @@ use crate::backend::shared::rpc::{
     write_rpc, write_rpc_best_effort, RpcWriteResult, CANCEL_WRITE_TIMEOUT,
 };
 use crate::backend::RunOptions;
+use crate::sanitize::redact_diagnostic;
 use crate::types::{truncate_chars, AgentKind, BackendEvent, QuestionRequest, SteerMessage};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -34,7 +35,7 @@ pub(in crate::backend) async fn run_agy_turn(
     ) {
         Ok(p) => p,
         Err(e) => {
-            let _ = tx.send(BackendEvent::Error(e));
+            let _ = tx.send(BackendEvent::Error(redact_diagnostic(&e)));
             return;
         }
     };
@@ -52,9 +53,9 @@ pub(in crate::backend) async fn run_agy_turn(
                 let exit = proc.shutdown_on_error(true).await;
                 let err_msg = if msg.contains("закрыл поток") && !exit.stderr.trim().is_empty()
                 {
-                    truncate_chars(exit.stderr.trim(), 400)
+                    truncate_chars(&redact_diagnostic(exit.stderr.trim()), 400)
                 } else {
-                    msg
+                    redact_diagnostic(&msg)
                 };
                 let _ = tx.send(BackendEvent::Error(err_msg));
                 return;
@@ -251,7 +252,7 @@ pub(in crate::backend) async fn run_agy_turn(
                     .and_then(Value::as_str)
                     .unwrap_or("Ошибка выполнения agy acp");
                 proc.shutdown_on_error(false).await;
-                let _ = tx.send(BackendEvent::Error(msg.to_string()));
+                let _ = tx.send(BackendEvent::Error(redact_diagnostic(msg)));
                 return;
             }
 
@@ -346,7 +347,7 @@ pub(in crate::backend) async fn run_agy_turn(
                 truncate_chars(te, 300)
             )
         } else if !exit.stderr.trim().is_empty() {
-            truncate_chars(exit.stderr.trim(), 400)
+            truncate_chars(&redact_diagnostic(exit.stderr.trim()), 400)
         } else if exit.timed_out {
             "agy acp закрыл поток, но не завершился вовремя (процесс остановлен)".to_string()
         } else if let Some(st) = exit.status {
@@ -354,7 +355,7 @@ pub(in crate::backend) async fn run_agy_turn(
         } else {
             "agy acp завершился без финального ответа".to_string()
         };
-        let _ = tx.send(BackendEvent::Error(msg));
+        let _ = tx.send(BackendEvent::Error(redact_diagnostic(&msg)));
         return;
     }
 
@@ -381,7 +382,7 @@ pub(in crate::backend) async fn run_agy_turn(
         } else {
             "agy завершил ход без текстового ответа".to_string()
         };
-        let _ = tx.send(BackendEvent::Error(msg));
+        let _ = tx.send(BackendEvent::Error(redact_diagnostic(&msg)));
     } else {
         let _ = tx.send(BackendEvent::Done {
             final_text: state.accumulated,

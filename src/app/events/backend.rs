@@ -113,14 +113,14 @@ impl App {
                         self.thread.messages.remove(idx);
                     }
                 }
-                if (err.to_ascii_lowercase().contains("limit")
-                    || err.to_ascii_lowercase().contains("quota")
-                    || err.contains("429"))
+                let lower = err.to_ascii_lowercase();
+                if (lower.contains("limit") || lower.contains("quota") || err.contains("429"))
                     && agent == AgentKind::Gemini
                 {
                     self.quota.agy_status = "LIMIT".to_string();
                 }
-                self.push_system_message(format!("[{}] Ошибка: {err}", agent.label()));
+                let safe_err = crate::sanitize::redact_diagnostic(&err);
+                self.push_system_message(format!("[{}] Ошибка: {safe_err}", agent.label()));
                 true
             }
         }

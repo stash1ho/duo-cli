@@ -24,7 +24,7 @@ pub(crate) use models::{
     AGY_ORCHESTRATOR_MODEL_ID,
 };
 pub(crate) use native::{load_native_agy_messages, load_native_codex_messages};
-pub(crate) use threads::{fork_thread, is_empty_thread, list_all_chats_in};
+pub(crate) use threads::{fork_thread, is_empty_thread, is_managed_attachment, list_all_chats_in};
 #[cfg(test)]
 pub(crate) fn save_thread_to_dir(
     dir: &Path,
@@ -38,24 +38,9 @@ pub(crate) fn load_duo_thread_from(dir: &Path, id: &str) -> Option<crate::types:
 }
 pub(crate) use workspaces::normalize_workspace_path;
 
-/// Atomically replace `path` using a unique sibling temp file and clean it up on failure.
+/// Atomically replace `path` using a unique private sibling temp file and clean it up on failure.
 pub(super) fn write_file_atomic(path: &Path, body: &[u8]) -> std::io::Result<()> {
-    let parent = match path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => Path::new("."),
-    };
-    fs::create_dir_all(parent)?;
-    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("file");
-    let tmp = parent.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
-    if let Err(e) = fs::write(&tmp, body) {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
-    if let Err(e) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
-    Ok(())
+    crate::platform::write_private_file_atomic(path, body)
 }
 
 /// Remove `path` treating `NotFound` as success while propagating all other I/O errors.

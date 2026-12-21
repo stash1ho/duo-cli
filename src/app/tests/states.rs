@@ -32,7 +32,10 @@ fn empty_input() -> InputState {
         history_draft: None,
         completion: CompletionState::default(),
         completion_req_id: 0,
+        paste_req_id: 0,
+        input_epoch: 0,
         pending_images: Vec::new(),
+        draft_attachments: std::collections::HashSet::new(),
         bash_mode: false,
     }
 }

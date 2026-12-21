@@ -1,6 +1,5 @@
 use crate::types::{DuoThread, MessageRole};
 use chrono::Local;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(super) fn export_thread_to_markdown(thread: &DuoThread) -> String {
@@ -103,12 +102,7 @@ pub(crate) fn save_thread_export(
             Path::new(&thread.workspace).join(format!("duo-export-{base_slug}-{stamp}.md"))
         }
     };
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
-    }
     let body = export_thread_to_markdown(thread);
-    let tmp = dest.with_extension("md.tmp");
-    fs::write(&tmp, body)?;
-    fs::rename(&tmp, &dest)?;
+    crate::platform::write_private_file_atomic(&dest, body.as_bytes())?;
     Ok(dest)
 }

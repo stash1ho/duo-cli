@@ -68,6 +68,87 @@ pub(super) fn load_duo_thread_from(dir: &Path, id: &str) -> Option<DuoThread> {
     serde_json::from_str::<DuoThread>(&raw).ok()
 }
 
+/// Return true only for regular, non-symlink `img_*.png` files directly inside `attachments_dir`.
+pub(crate) fn is_managed_attachment(attachments_dir: &Path, raw_path: &str) -> bool {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let path = Path::new(trimmed);
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    if !(name.starts_with("img_") && name.ends_with(".png")) {
+        return false;
+    }
+    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink() || !m.is_file()) {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    match (fs::canonicalize(parent), fs::canonicalize(attachments_dir)) {
+        (Ok(p_canon), Ok(dir_canon)) => p_canon == dir_canon,
+        _ => parent == attachments_dir,
+    }
+}
+
+pub(super) fn normalize_attachment_key(attachments_dir: &Path, raw_path: &str) -> String {
+    let path = Path::new(raw_path.trim());
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let (Ok(p_canon), Ok(dir_canon)) =
+            (fs::canonicalize(parent), fs::canonicalize(attachments_dir))
+        {
+            if p_canon == dir_canon {
+                return p_canon.join(name).to_string_lossy().to_string();
+            }
+        }
+    }
+    raw_path.trim().to_string()
+}
+
+/// Read-only scan returning normalized managed attachment paths still referenced
+/// by non-empty duo threads not listed in `exclude_ids`.
+pub(super) fn collect_referenced_attachments(
+    threads_dir: &Path,
+    attachments_dir: &Path,
+    exclude_ids: &HashSet<String>,
+) -> HashSet<String> {
+    let mut refs = HashSet::new();
+    let Ok(entries) = fs::read_dir(threads_dir) else {
+        return refs;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&p) else {
+            continue;
+        };
+        let Ok(t) = serde_json::from_str::<DuoThread>(&raw) else {
+            continue;
+        };
+        if exclude_ids.contains(&t.id) || is_empty_thread(&t) {
+            continue;
+        }
+        for msg in &t.messages {
+            for img in &msg.images {
+                if is_managed_attachment(attachments_dir, img) {
+                    refs.insert(normalize_attachment_key(attachments_dir, img));
+                }
+            }
+        }
+    }
+    refs
+}
+
 /// Read-only scan returning external `(agy_session_ids, codex_session_ids)` still referenced
 /// by non-empty duo threads not listed in `exclude_ids`.
 pub(super) fn collect_referenced_external_sessions(

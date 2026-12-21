@@ -6,7 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use std::fs;
 
-use super::fixtures::make_test_app;
+use super::fixtures::{make_test_app, make_test_app_with_history};
 
 #[test]
 fn test_extract_at_images_filters_existing_image_files() {
@@ -253,4 +253,242 @@ fn test_input_mouse_and_keyboard_selection_copy() {
     });
     let extracted = app.extract_current_mouse_selection(app.selection.mouse.unwrap());
     assert_eq!(extracted, "нужно реализовать");
+}
+
+struct TempDirGuard(std::path::PathBuf);
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn make_input_temp_dir(prefix: &str) -> TempDirGuard {
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    TempDirGuard(dir)
+}
+
+fn next_paste_ctx(app: &mut App) -> crate::app::state::ClipboardPasteContext {
+    app.input.paste_req_id = app.input.paste_req_id.wrapping_add(1);
+    crate::app::state::ClipboardPasteContext {
+        req_id: app.input.paste_req_id,
+        thread_id: app.thread.id.clone(),
+        input_epoch: app.input.input_epoch,
+    }
+}
+
+#[test]
+fn stale_clipboard_paste_ignored_after_chat_switch_new_clear_submit_modal_and_quit() {
+    use crate::app::state::AppEvent;
+    use crate::config::BusySendMode;
+    use crate::platform::ClipboardReadResult;
+    use crate::store::{HistoryStore, StorePaths};
+    use crate::types::{ChatListEntry, ThreadKind};
+
+    let root = make_input_temp_dir("duo-paste-stale");
+    let paths = StorePaths::in_dir(&root.0);
+    let (mut app, _rx) = make_test_app_with_history(HistoryStore::new_sync(paths.clone()));
+
+    let assert_ignored =
+        |app: &mut App, ctx: crate::app::state::ClipboardPasteContext, tag: &str| {
+            let before_lines = app.input.lines.clone();
+            let before_imgs = app.input.pending_images.clone();
+            app.handle_clipboard_pasted(ctx.clone(), ClipboardReadResult::Text("stale".into()));
+            assert_eq!(app.input.lines, before_lines, "{tag}: stale text applied");
+            app.handle_app_event(AppEvent::ClipboardPasted {
+                ctx,
+                payload: ClipboardReadResult::Image(b"\x89PNG\r\n\x1a\nstale".to_vec()),
+            });
+            assert_eq!(
+                app.input.pending_images, before_imgs,
+                "{tag}: stale image applied"
+            );
+            let saved_count = fs::read_dir(&paths.attachments_dir)
+                .map(|it| it.count())
+                .unwrap_or(0);
+            assert_eq!(saved_count, 0, "{tag}: stale image file created on disk");
+        };
+
+    // 1. Chat switch (open_chat_entry)
+    let ctx_switch = next_paste_ctx(&mut app);
+    app.open_chat_entry(ChatListEntry {
+        id: "other-chat".into(),
+        title: "Other".into(),
+        updated_at: "2026-12-21 12:00".into(),
+        sort_ts: 1,
+        kind: ThreadKind::Gpt,
+        agy_id: None,
+        codex_id: None,
+        duo_thread_id: Some("missing-thread".into()),
+        workspaces: vec![root.0.to_string_lossy().to_string()],
+        pinned: false,
+    });
+    assert_ignored(&mut app, ctx_switch, "chat_switch");
+
+    // 2. New chat (reset_to_new_chat)
+    let ctx_new = next_paste_ctx(&mut app);
+    app.reset_to_new_chat(false);
+    assert_ignored(&mut app, ctx_new, "new_chat");
+
+    // 3. /clear
+    let ctx_clear = next_paste_ctx(&mut app);
+    app.handle_slash_command("/clear");
+    assert_ignored(&mut app, ctx_clear, "slash_clear");
+
+    // 4. Submit (submit_input)
+    app.agent.busy_label = Some("busy".into());
+    app.config.busy_send_mode = BusySendMode::Queue;
+    app.insert_str("queued msg");
+    let ctx_submit = next_paste_ctx(&mut app);
+    app.submit_input();
+    app.agent.busy_label = None;
+    app.agent.queued_prompts.clear();
+    assert_ignored(&mut app, ctx_submit, "submit_input");
+
+    // 5. Modal open
+    let ctx_modal = next_paste_ctx(&mut app);
+    app.modals.settings_modal.open = true;
+    assert_ignored(&mut app, ctx_modal, "modal_open");
+    app.modals.settings_modal.open = false;
+
+    // 6. should_quit = true
+    let ctx_quit = next_paste_ctx(&mut app);
+    app.should_quit = true;
+    assert_ignored(&mut app, ctx_quit, "should_quit");
+}
+
+#[test]
+fn overlapping_clipboard_pastes_apply_latest_while_sequential_both_apply() {
+    use crate::platform::ClipboardReadResult;
+
+    let mut app = make_test_app();
+    let req1 = next_paste_ctx(&mut app);
+    let req2 = next_paste_ctx(&mut app);
+
+    app.handle_clipboard_pasted(req1, ClipboardReadResult::Text("first ".into()));
+    assert_eq!(app.input.lines, vec![""]);
+
+    app.handle_clipboard_pasted(req2, ClipboardReadResult::Text("second ".into()));
+    assert_eq!(app.input.lines, vec!["second "]);
+
+    let req3 = next_paste_ctx(&mut app);
+    app.handle_clipboard_pasted(req3, ClipboardReadResult::Text("third".into()));
+    assert_eq!(app.input.lines, vec!["second third"]);
+}
+
+#[test]
+fn clipboard_paste_limits_show_explicit_notices_and_unique_attachment_names() {
+    use crate::platform::ClipboardReadResult;
+    use crate::store::{HistoryStore, StorePaths};
+
+    let root = make_input_temp_dir("duo-paste-limits");
+    let paths = StorePaths::in_dir(&root.0);
+    let (mut app, _rx) = make_test_app_with_history(HistoryStore::new_sync(paths.clone()));
+
+    let ctx_big = next_paste_ctx(&mut app);
+    app.handle_clipboard_pasted(
+        ctx_big,
+        ClipboardReadResult::ImageTooLarge {
+            limit_bytes: 16 * 1024 * 1024,
+        },
+    );
+    let big_notice = app.notice.as_deref().unwrap_or("");
+    assert!(
+        big_notice.contains("16 МБ"),
+        "unexpected notice: {big_notice}"
+    );
+    assert!(app.input.pending_images.is_empty());
+    assert!(!paths.attachments_dir.exists());
+
+    let ctx_trunc = next_paste_ctx(&mut app);
+    app.handle_clipboard_pasted(
+        ctx_trunc,
+        ClipboardReadResult::TextTruncated {
+            text: "prefix".into(),
+            limit_bytes: 2 * 1024 * 1024,
+        },
+    );
+    let trunc_notice = app.notice.as_deref().unwrap_or("");
+    assert!(
+        trunc_notice.contains("обрезан"),
+        "unexpected notice: {trunc_notice}"
+    );
+    assert_eq!(app.input.lines, vec!["prefix"]);
+
+    let ctx_img1 = next_paste_ctx(&mut app);
+    app.handle_clipboard_pasted(
+        ctx_img1,
+        ClipboardReadResult::Image(b"\x89PNG\r\n\x1a\nfirst".to_vec()),
+    );
+    let ctx_img2 = next_paste_ctx(&mut app);
+    app.handle_clipboard_pasted(
+        ctx_img2,
+        ClipboardReadResult::Image(b"\x89PNG\r\n\x1a\nsecond".to_vec()),
+    );
+
+    assert_eq!(app.input.pending_images.len(), 2);
+    assert_ne!(app.input.pending_images[0], app.input.pending_images[1]);
+
+    for p_str in &app.input.pending_images {
+        let p = std::path::Path::new(p_str);
+        assert!(p.starts_with(&paths.attachments_dir));
+        let name = p.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with("img_") && name.ends_with(".png"), "{name}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+}
+
+#[test]
+fn discarded_draft_attachment_cleaned_without_touching_user_or_saved_files() {
+    use crate::platform::ClipboardReadResult;
+    use crate::store::{HistoryStore, StorePaths};
+    use crate::types::{ChatMessage, MessageRole};
+
+    let root = make_input_temp_dir("duo-draft-gc");
+    let ws = root.0.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let paths = StorePaths::in_dir(&root.0.join("store"));
+    let (mut app, _rx) = make_test_app_with_history(HistoryStore::new_sync(paths.clone()));
+    app.thread.workspace = ws.to_string_lossy().to_string();
+
+    let ctx_draft = next_paste_ctx(&mut app);
+    app.handle_clipboard_pasted(
+        ctx_draft,
+        ClipboardReadResult::Image(b"\x89PNG\r\n\x1a\ndraft".to_vec()),
+    );
+    assert_eq!(app.input.pending_images.len(), 1);
+    let draft_path = std::path::PathBuf::from(&app.input.pending_images[0]);
+    assert!(draft_path.exists());
+
+    let user_png = ws.join("user_pic.png");
+    fs::write(&user_png, b"\x89PNG\r\n\x1a\nuser").unwrap();
+    app.attach_image_path(&user_png.to_string_lossy());
+    assert_eq!(app.input.pending_images.len(), 2);
+
+    app.handle_slash_command("/img clear");
+    assert!(app.input.pending_images.is_empty());
+    assert!(!draft_path.exists(), "unsent draft png should be removed");
+    assert!(user_png.exists(), "external user png must be preserved");
+
+    // Pasted PNG referenced in thread.messages is preserved by cleanup_unsent_draft_attachments().
+    let ctx_saved = next_paste_ctx(&mut app);
+    app.handle_clipboard_pasted(
+        ctx_saved,
+        ClipboardReadResult::Image(b"\x89PNG\r\n\x1a\nsaved".to_vec()),
+    );
+    let saved_path_str = app.input.pending_images[0].clone();
+    let mut msg = ChatMessage::basic(MessageRole::User, "with image");
+    msg.images.push(saved_path_str.clone());
+    app.thread.messages.push(msg);
+
+    app.cleanup_unsent_draft_attachments();
+    assert!(
+        std::path::Path::new(&saved_path_str).exists(),
+        "referenced attachment must not be deleted by draft cleanup"
+    );
 }

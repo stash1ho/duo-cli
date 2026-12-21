@@ -250,3 +250,95 @@ fn permission_and_plan_confirm_overlays_send_expected_decisions() {
     app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert!(matches!(prx3.try_recv(), Ok(PlanDecision::Cancel)));
 }
+
+#[test]
+fn permission_overlay_handles_allow_deny_esc_digits_and_ignores_release() {
+    use crate::app::state::ActivePermissionOverlay;
+    use crate::types::{AgentKind, PermissionOption, PermissionRequest, SafetyMode};
+    use crossterm::event::KeyEventKind;
+    use tokio::sync::oneshot::{self, error::TryRecvError};
+
+    let mut app = make_test_app();
+    let mk_perm = || {
+        let (tx, rx) = oneshot::channel();
+        let req = PermissionRequest {
+            agent: AgentKind::Gpt,
+            title: "Run".into(),
+            detail: "cmd".into(),
+            options: vec![
+                PermissionOption {
+                    id: "allow".into(),
+                    label: "Allow".into(),
+                    is_allow: true,
+                },
+                PermissionOption {
+                    id: "deny".into(),
+                    label: "Deny".into(),
+                    is_allow: false,
+                },
+            ],
+            responder: tx,
+        };
+        (ActivePermissionOverlay { req, selected: 0 }, rx)
+    };
+
+    // Release events are ignored and keep overlay open.
+    let (p_rel, mut rx_rel) = mk_perm();
+    app.modals.active_permission = Some(p_rel);
+    for code in [
+        KeyCode::Char('y'),
+        KeyCode::Char('1'),
+        KeyCode::Esc,
+        KeyCode::Enter,
+    ] {
+        app.handle_key(KeyEvent::new_with_kind(
+            code,
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        ));
+    }
+    assert!(app.modals.active_permission.is_some());
+    assert!(matches!(rx_rel.try_recv(), Err(TryRecvError::Empty)));
+
+    // Esc -> None.
+    app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(app.modals.active_permission.is_none());
+    assert_eq!(rx_rel.try_recv(), Ok(None));
+
+    // 'n' and RU 'н' -> deny.
+    for ch in ['n', 'н'] {
+        let (p, mut rx) = mk_perm();
+        app.modals.active_permission = Some(p);
+        app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        assert_eq!(rx.try_recv().ok().flatten().as_deref(), Some("deny"));
+    }
+
+    // 'y' and RU 'д' -> allow.
+    for ch in ['y', 'д'] {
+        let (p, mut rx) = mk_perm();
+        app.modals.active_permission = Some(p);
+        app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        assert_eq!(rx.try_recv().ok().flatten().as_deref(), Some("allow"));
+    }
+
+    // '2' -> 2nd option.
+    let (p_dig, mut rx_dig) = mk_perm();
+    app.modals.active_permission = Some(p_dig);
+    app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+    assert_eq!(rx_dig.try_recv().ok().flatten().as_deref(), Some("deny"));
+
+    // /mode plan, /mode safe, /mode auto and Ctrl+S cycling.
+    app.handle_slash_command("/mode plan");
+    assert_eq!(app.safety, SafetyMode::Plan);
+    app.handle_slash_command("/mode safe");
+    assert_eq!(app.safety, SafetyMode::Safe);
+    app.handle_slash_command("/mode auto");
+    assert_eq!(app.safety, SafetyMode::Auto);
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    assert_eq!(app.safety, SafetyMode::Plan);
+    app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    assert_eq!(app.safety, SafetyMode::Safe);
+    app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    assert_eq!(app.safety, SafetyMode::Auto);
+}

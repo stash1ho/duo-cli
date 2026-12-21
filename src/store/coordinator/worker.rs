@@ -6,10 +6,11 @@ use super::commands::{
 use crate::store::history::save_input_history_to;
 use crate::store::metadata::{load_chat_meta_from, save_chat_meta_to};
 use crate::store::threads::{
-    collect_referenced_external_sessions, delete_duo_thread_in, load_duo_thread_from,
-    save_thread_to_dir,
+    collect_referenced_attachments, collect_referenced_external_sessions, delete_duo_thread_in,
+    is_managed_attachment, load_duo_thread_from, normalize_attachment_key, save_thread_to_dir,
 };
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tokio::sync::oneshot;
@@ -153,6 +154,7 @@ pub(super) fn execute_sync_command(
         } => {
             let mut linked_agy_ids = Vec::new();
             let mut linked_codex_ids = Vec::new();
+            let mut candidate_attachments = Vec::new();
             if let Some(ref aid) = agy_id {
                 push_unique(&mut linked_agy_ids, aid.clone());
             }
@@ -167,6 +169,11 @@ pub(super) fn execute_sync_command(
                     if let Some(cid) = existing.codex_session_id {
                         push_unique(&mut linked_codex_ids, cid);
                     }
+                    for img in existing.messages.iter().flat_map(|m| m.images.iter()) {
+                        if is_managed_attachment(&paths.attachments_dir, img) {
+                            push_unique(&mut candidate_attachments, img.clone());
+                        }
+                    }
                 }
                 if let Err(e) = delete_duo_thread_in(&paths.threads_dir, did) {
                     errors.push(format!("Ошибка удаления чата: {e}"));
@@ -174,6 +181,21 @@ pub(super) fn execute_sync_command(
                 }
                 deleted_threads.insert(did.clone());
                 pin_overrides.remove(&format!("duo:{did}"));
+                if !candidate_attachments.is_empty() {
+                    let still_refs = collect_referenced_attachments(
+                        &paths.threads_dir,
+                        &paths.attachments_dir,
+                        deleted_threads,
+                    );
+                    for cand in candidate_attachments {
+                        let key = normalize_attachment_key(&paths.attachments_dir, &cand);
+                        if !still_refs.contains(&key)
+                            && is_managed_attachment(&paths.attachments_dir, &cand)
+                        {
+                            let _ = crate::store::remove_file_if_exists(Path::new(&cand));
+                        }
+                    }
+                }
             }
             let mut meta = match load_chat_meta_from(&paths.meta_path) {
                 Ok(meta) => meta,

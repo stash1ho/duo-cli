@@ -59,7 +59,7 @@ impl App {
                 }
             }
             AppEvent::SaveError(msg) => {
-                self.set_notice(msg);
+                self.set_notice(crate::sanitize::redact_diagnostic(&msg));
                 self.needs_redraw = true;
             }
             AppEvent::FilesCompleted { req_id, items } => {
@@ -73,8 +73,8 @@ impl App {
                 }
                 self.needs_redraw = true;
             }
-            AppEvent::ClipboardPasted { image, text } => {
-                self.apply_clipboard_paste(image, text);
+            AppEvent::ClipboardPasted { ctx, payload } => {
+                self.handle_clipboard_pasted(ctx, payload);
                 self.needs_redraw = true;
             }
             AppEvent::DiffLoaded {

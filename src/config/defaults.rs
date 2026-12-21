@@ -97,22 +97,44 @@ pub(super) fn sync_agy_orchestrator_settings_at(
     }
 
     if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)?;
+        crate::platform::ensure_private_dir(parent)?;
     }
     let tmp_name = format!(
-        ".{}.duo.tmp",
+        ".{}.{}.tmp",
         target
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or("settings.json")
+            .unwrap_or("settings.json"),
+        uuid::Uuid::new_v4()
     );
     let tmp = target.with_file_name(tmp_name);
     let body = serde_json::to_string_pretty(&root).map_err(std::io::Error::other)?;
-    fs::write(&tmp, format!("{body}\n"))?;
+    let write_res = {
+        use std::io::Write;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        if existing_perms.is_none() {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        opts.open(&tmp).and_then(|mut f| {
+            f.write_all(format!("{body}\n").as_bytes())?;
+            f.flush()
+        })
+    };
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
     if let Some(perms) = existing_perms {
         let _ = fs::set_permissions(&tmp, perms);
     }
-    fs::rename(&tmp, &target)
+    if let Err(e) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
 }
 
 #[cfg(not(test))]

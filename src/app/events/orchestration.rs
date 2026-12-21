@@ -99,7 +99,8 @@ impl App {
                 self.needs_redraw = true;
             }
             OrchEvent::Aborted(reason) => {
-                self.push_system_message(format!("Оркестрация остановлена: {reason}"));
+                let safe_reason = crate::sanitize::redact_diagnostic(&reason);
+                self.push_system_message(format!("Оркестрация остановлена: {safe_reason}"));
                 self.agent.busy_label = None;
                 self.agent.streaming_msg_idx = None;
                 self.agent.cancel_tx = None;

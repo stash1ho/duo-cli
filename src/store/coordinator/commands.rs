@@ -15,6 +15,7 @@ pub(crate) struct StorePaths {
     pub(crate) threads_dir: PathBuf,
     pub(crate) meta_path: PathBuf,
     pub(crate) history_path: PathBuf,
+    pub(crate) attachments_dir: PathBuf,
 }
 
 impl StorePaths {
@@ -30,6 +31,7 @@ impl StorePaths {
             threads_dir: root.join("threads"),
             meta_path: root.join("chat_meta.json"),
             history_path: root.join("history.json"),
+            attachments_dir: root.join("attachments"),
         }
     }
 }

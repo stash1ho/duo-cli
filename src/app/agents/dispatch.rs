@@ -90,7 +90,11 @@ impl App {
             return;
         }
 
+        self.invalidate_pending_paste();
         let mut attached_images = std::mem::take(&mut self.input.pending_images);
+        for img in &attached_images {
+            self.input.draft_attachments.remove(img);
+        }
         for extra in extract_at_images(trimmed, &self.thread.workspace) {
             if !attached_images.contains(&extra) {
                 attached_images.push(extra);

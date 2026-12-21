@@ -83,3 +83,73 @@ fn assembled_chunks_resume_visible_unicode_after_hidden_block() {
     raw.push_str("</think>界");
     assert_eq!(sanitize_agent_output(&raw), "Ответ🙂界");
 }
+
+#[test]
+fn redact_diagnostic_masks_known_secret_formats_and_preserves_normal_text() {
+    use super::redact_diagnostic;
+
+    let synthetic_samples = [
+        ("Bearer synth_tok_1234567890", "synth_tok_1234567890"),
+        ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+        (
+            "sk-proj-SYNTHETIC1234567890abcdef",
+            "sk-proj-SYNTHETIC1234567890abcdef",
+        ),
+        (
+            "AIzaSySYNTHETIC1234567890abcdef",
+            "AIzaSySYNTHETIC1234567890abcdef",
+        ),
+        (
+            "ghp_SYNTHETIC1234567890abcdef",
+            "ghp_SYNTHETIC1234567890abcdef",
+        ),
+        ("AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE"),
+        (
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aF8xMjMifQ.c3ludGhfc2lnXzEyMzQ",
+            "c3ludGhfc2lnXzEyMzQ",
+        ),
+        (
+            "-----BEGIN PRIVATE KEY-----\nsynth_key_body\n-----END PRIVATE KEY-----",
+            "synth_key_body",
+        ),
+        ("https://alice:synthpass@db.example.local/app", "synthpass"),
+        ("OPENAI_API_KEY=synth_value_999", "synth_value_999"),
+        ("\"api_key\": \"synth_val_123\"", "synth_val_123"),
+        (
+            "https://api.example.local/v1?key=synth_query_key_123",
+            "synth_query_key_123",
+        ),
+    ];
+
+    for (input, secret_sub) in synthetic_samples {
+        let out = redact_diagnostic(input);
+        assert!(
+            !out.contains(secret_sub),
+            "secret leaked in `{out}` for `{input}`"
+        );
+    }
+
+    // Combined diagnostic string also hides all secret substrings.
+    let combined = synthetic_samples
+        .iter()
+        .map(|(s, _)| *s)
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let combined_out = redact_diagnostic(&combined);
+    for (_, secret_sub) in synthetic_samples {
+        assert!(
+            !combined_out.contains(secret_sub),
+            "secret `{secret_sub}` leaked in combined output: {combined_out}"
+        );
+    }
+    assert!(!combined_out.contains("alice:synthpass"));
+
+    for normal in [
+        "Ошибка чтения: Permission denied",
+        "token_count: 150",
+        "codex app-server exited (1)",
+        "key: Enter",
+    ] {
+        assert_eq!(redact_diagnostic(normal), normal);
+    }
+}

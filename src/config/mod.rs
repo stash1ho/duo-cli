@@ -266,14 +266,9 @@ impl AppConfig {
 
     pub fn save(&self) -> std::io::Result<()> {
         let path = Self::config_path();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let body = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         let header = "# Конфигурация duo (~/.config/duo/config.toml)\n\n";
-        let tmp = path.with_extension("toml.tmp");
-        fs::write(&tmp, format!("{header}{body}"))?;
-        fs::rename(&tmp, &path)
+        crate::platform::write_private_file_atomic(&path, format!("{header}{body}").as_bytes())
     }
 }
 
@@ -317,8 +312,6 @@ pub fn write_project_config_template(workspace: &str) -> std::io::Result<PathBuf
 # confirm_orch_plan = true
 # smooth_scroll = true
 ";
-    let tmp = path.with_extension("toml.tmp");
-    fs::write(&tmp, body)?;
-    fs::rename(&tmp, &path)?;
+    crate::platform::write_public_file_atomic(&path, body.as_bytes())?;
     Ok(path)
 }

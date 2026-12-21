@@ -161,7 +161,7 @@ async fn main() -> ExitCode {
     let _ = terminal.show_cursor();
 
     if let Err(e) = run_res {
-        eprintln!("duo: {e}");
+        eprintln!("duo: {}", sanitize::redact_diagnostic(&e.to_string()));
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS

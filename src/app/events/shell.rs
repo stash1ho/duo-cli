@@ -45,18 +45,19 @@ impl App {
                 self.maybe_dispatch_queued_prompt();
             }
             BashEvent::Error(err) => {
+                let safe_err = crate::sanitize::redact_diagnostic(&err);
                 if let Some(idx) = self.agent.streaming_msg_idx {
                     if let Some(msg) = self.thread.messages.get_mut(idx) {
                         if !msg.content.is_empty() && !msg.content.ends_with('\n') {
                             msg.content.push('\n');
                         }
-                        msg.content.push_str(&err);
+                        msg.content.push_str(&safe_err);
                         if let MessageRole::Bash {
                             exit_code: ref mut ec,
                             ..
                         } = msg.role
                         {
-                            *ec = Some(if err.contains("Esc") { 130 } else { 1 });
+                            *ec = Some(if safe_err.contains("Esc") { 130 } else { 1 });
                         }
                         msg.response_secs = self.agent.metrics.elapsed_secs_f32();
                     }

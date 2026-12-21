@@ -6,6 +6,7 @@ use crate::backend::codex::state::CodexAppState;
 use crate::backend::shared::process::{RpcProcess, EOF_WAIT_TIMEOUT, GRACEFUL_EXIT_TIMEOUT};
 use crate::backend::shared::rpc::{write_rpc, RpcWriteResult};
 use crate::backend::RunOptions;
+use crate::sanitize::redact_diagnostic;
 use crate::types::{truncate_chars, AgentKind, BackendEvent, SteerMessage};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -32,7 +33,7 @@ pub(in crate::backend) async fn run_codex_turn(
     ) {
         Ok(p) => p,
         Err(e) => {
-            let _ = tx.send(BackendEvent::Error(e));
+            let _ = tx.send(BackendEvent::Error(redact_diagnostic(&e)));
             return;
         }
     };
@@ -50,9 +51,9 @@ pub(in crate::backend) async fn run_codex_turn(
                 let exit = proc.shutdown_on_error(true).await;
                 let err_msg = if msg.contains("закрыл поток") && !exit.stderr.trim().is_empty()
                 {
-                    truncate_chars(exit.stderr.trim(), 400)
+                    truncate_chars(&redact_diagnostic(exit.stderr.trim()), 400)
                 } else {
-                    msg
+                    redact_diagnostic(&msg)
                 };
                 let _ = tx.send(BackendEvent::Error(err_msg));
                 return;
@@ -105,7 +106,7 @@ pub(in crate::backend) async fn run_codex_turn(
                 match res {
                     Ok(Some(l)) => l,
                     Ok(None) => break None,
-                    Err(e) => break Some(BackendEvent::Error(format!("Ошибка чтения codex app-server: {e}"))),
+                    Err(e) => break Some(BackendEvent::Error(redact_diagnostic(&format!("Ошибка чтения codex app-server: {e}")))),
                 }
             }
         };
@@ -128,7 +129,7 @@ pub(in crate::backend) async fn run_codex_turn(
                         .get("message")
                         .and_then(Value::as_str)
                         .unwrap_or("Ошибка turn/start");
-                    break Some(BackendEvent::Error(msg.into()));
+                    break Some(BackendEvent::Error(redact_diagnostic(msg)));
                 }
                 state.record_turn(&v["result"]);
             } else if pending_steer_reqs.contains_key(&id) {
@@ -156,7 +157,7 @@ pub(in crate::backend) async fn run_codex_turn(
             match write_rpc(SERVER, &mut proc, &rpc_resp, &mut cancel_rx).await {
                 RpcWriteResult::Written => {}
                 RpcWriteResult::Cancelled => break None,
-                RpcWriteResult::Err(e) => break Some(BackendEvent::Error(e)),
+                RpcWriteResult::Err(e) => break Some(BackendEvent::Error(redact_diagnostic(&e))),
             }
             continue;
         }
@@ -238,7 +239,7 @@ pub(in crate::backend) async fn run_codex_turn(
             return;
         }
         let msg = if !exit.stderr.trim().is_empty() {
-            truncate_chars(exit.stderr.trim(), 400)
+            truncate_chars(&redact_diagnostic(exit.stderr.trim()), 400)
         } else if exit.timed_out {
             "codex app-server закрыл поток, но не завершился вовремя (процесс остановлен)"
                 .to_string()
@@ -250,6 +251,6 @@ pub(in crate::backend) async fn run_codex_turn(
         } else {
             "codex app-server завершился без финального ответа".to_string()
         };
-        let _ = tx.send(BackendEvent::Error(msg));
+        let _ = tx.send(BackendEvent::Error(redact_diagnostic(&msg)));
     }
 }

@@ -66,7 +66,7 @@ impl App {
                                 return true;
                             }
                             if !self.input.pending_images.is_empty() {
-                                self.input.pending_images.clear();
+                                self.clear_pending_images();
                                 self.set_notice("Вложения очищены");
                             }
                             return true;

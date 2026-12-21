@@ -867,3 +867,175 @@ async fn bash_normal_exit_preserves_intentional_background_process() {
     );
     drop(guard);
 }
+
+#[tokio::test]
+async fn agy_safety_modes_pass_expected_flags_and_set_mode_and_respect_cancel() {
+    for (safety, expected_flag, expected_mode_id) in [
+        (SafetyMode::Plan, None, "plan"),
+        (SafetyMode::Safe, Some("--sandbox"), "accept-edits"),
+        (
+            SafetyMode::Auto,
+            Some("--dangerously-skip-permissions"),
+            "auto",
+        ),
+    ] {
+        let fixture = make_temp_dir("duo-agy-safety");
+        let peer = fixture.0.join("peer");
+        let script = r#"#!/bin/sh
+set -eu
+printf '%s\n' "$@" > argv
+read_rpc() {
+    IFS= read -r line
+    printf '%s\n' "$line" >> requests
+}
+read_rpc
+echo '{"id":1,"result":{}}'
+read_rpc
+echo '{"id":2,"result":{"sessionId":"s1"}}'
+read_rpc
+echo '{"id":3,"result":{}}'
+read_rpc
+echo '{"id":42,"method":"session/request_permission","params":{"toolCall":{"name":"fixture"}}}'
+read_rpc
+echo '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"text":"ok"}}}}'
+echo '{"id":4,"result":{}}'
+"#;
+        fs::write(&peer, script).unwrap();
+        fs::set_permissions(&peer, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let opts = RunOptions {
+            bin_path: peer.display().to_string(),
+            workspace: fixture.0.display().to_string(),
+            model: String::new(),
+            effort: String::new(),
+            safety,
+            session_id: None,
+            prompt: "hi".into(),
+            images: Vec::new(),
+            agy_orch_planner: None,
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (_cancel, cancel_rx) = watch::channel(false);
+        let (_steer, steer_rx) = mpsc::unbounded_channel();
+        let mut saw_perm = false;
+        let mut saw_done = false;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let run = run_agent_turn(AgentKind::Gemini, opts, tx, cancel_rx, steer_rx);
+            let listen = async {
+                while let Some(ev) = rx.recv().await {
+                    match ev {
+                        BackendEvent::RequestPermission(req) => {
+                            saw_perm = true;
+                            req.responder.send(None).unwrap();
+                        }
+                        BackendEvent::Done { final_text } if final_text == "ok" => {
+                            saw_done = true;
+                        }
+                        _ => {}
+                    }
+                }
+            };
+            tokio::join!(run, listen);
+        })
+        .await
+        .unwrap();
+
+        assert!(
+            saw_perm && saw_done,
+            "missing permission or done for {safety:?}"
+        );
+        let argv: Vec<String> = fs::read_to_string(fixture.0.join("argv"))
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(&argv[..2], ["acp", "--stdio"]);
+        match expected_flag {
+            Some(flag) => assert!(argv.iter().any(|a| a == flag), "argv: {argv:?}"),
+            None => {
+                assert!(!argv.iter().any(|a| a == "--sandbox"));
+                assert!(!argv.iter().any(|a| a == "--dangerously-skip-permissions"));
+            }
+        }
+
+        let calls: Vec<Value> = fs::read_to_string(fixture.0.join("requests"))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(calls[2]["method"], "session/set_mode");
+        assert_eq!(calls[2]["params"]["modeId"], expected_mode_id);
+        assert_eq!(
+            calls[4],
+            json!({"id":42,"jsonrpc":"2.0","result":{"outcome":{"outcome":"cancelled"}}})
+        );
+    }
+}
+
+#[tokio::test]
+async fn codex_safety_modes_send_expected_policy_and_sandbox_and_respect_refusal() {
+    for (safety, expected_policy, expected_sandbox) in [
+        (SafetyMode::Plan, "untrusted", "read-only"),
+        (SafetyMode::Safe, "on-request", "workspace-write"),
+        (SafetyMode::Auto, "never", "workspace-write"),
+    ] {
+        let (fixture, mut opts) = make_peer_fixture(
+            "duo-codex-safety",
+            r#"
+read_rpc
+read_rpc
+echo '{"id":2,"result":{"thread":{"id":"t1"}}}'
+read_rpc
+echo '{"id":3,"result":{"turn":{"id":"turn1"}}}'
+echo '{"id":42,"method":"item/commandExecution/requestApproval","params":{"command":"fixture"}}'
+read_rpc
+echo '{"method":"item/agentMessage/delta","params":{"threadId":"t1","turnId":"turn1","delta":"ok"}}'
+echo '{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"turn1","status":"completed"}}}'
+"#,
+        );
+        opts.safety = safety;
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (_cancel, cancel_rx) = watch::channel(false);
+        let (_steer, steer_rx) = mpsc::unbounded_channel();
+        let mut saw_perm = false;
+        let mut saw_done = false;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let run = run_agent_turn(AgentKind::Gpt, opts, tx, cancel_rx, steer_rx);
+            let listen = async {
+                while let Some(ev) = rx.recv().await {
+                    match ev {
+                        BackendEvent::RequestPermission(req) => {
+                            saw_perm = true;
+                            req.responder.send(None).unwrap();
+                        }
+                        BackendEvent::Done { final_text } if final_text == "ok" => {
+                            saw_done = true;
+                        }
+                        _ => {}
+                    }
+                }
+            };
+            tokio::join!(run, listen);
+        })
+        .await
+        .unwrap();
+
+        assert!(
+            saw_perm && saw_done,
+            "missing permission or done for {safety:?}"
+        );
+        let calls: Vec<Value> = fs::read_to_string(fixture.0.join("requests"))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(calls[2]["method"], "thread/start");
+        assert_eq!(calls[2]["params"]["approvalPolicy"], expected_policy);
+        assert_eq!(calls[2]["params"]["sandbox"], expected_sandbox);
+        assert_eq!(
+            calls[4],
+            json!({"id":42,"jsonrpc":"2.0","result":{"decision":"decline"}})
+        );
+    }
+}

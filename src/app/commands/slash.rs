@@ -71,7 +71,7 @@ impl App {
                 self.thread.replace(forked);
                 self.tasks.clear();
                 self.agent.queued_prompts.clear();
-                self.input.pending_images.clear();
+                self.clear_pending_images();
                 self.selection.mouse = None;
                 self.viewport.clear_cache();
                 self.close_search();
@@ -133,6 +133,7 @@ impl App {
                 self.thread.codex_session_id = None;
                 self.tasks.clear();
                 self.agent.queued_prompts.clear();
+                self.clear_pending_images();
                 self.selection.mouse = None;
                 self.close_search();
                 self.scroll_to_bottom();
@@ -243,7 +244,7 @@ impl App {
             "/img" | "/image" => {
                 let raw_arg = cmd.strip_prefix(name).map(str::trim).unwrap_or("");
                 if raw_arg.eq_ignore_ascii_case("clear") {
-                    self.input.pending_images.clear();
+                    self.clear_pending_images();
                     self.set_notice("Вложения очищены");
                 } else if raw_arg.is_empty() {
                     self.paste_from_clipboard();

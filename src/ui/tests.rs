@@ -660,3 +660,101 @@ fn cached_feed_matches_fresh_render_across_scroll_streaming_search_and_toggles()
         });
     }
 }
+
+#[test]
+fn permission_overlay_renders_title_detail_options_and_hints() {
+    use crate::types::PermissionOption;
+    use crate::ui::view::PermissionOverlayView;
+    use ratatui::{backend::TestBackend, Terminal};
+
+    let theme = Theme::default();
+    let config = fixed_config();
+    let thread = DuoThread::new("/work/example".into());
+    let quota = Default::default();
+    let input_lines = ["ввод 🐈".to_string()];
+    let chat_list = Default::default();
+    let model_picker = Default::default();
+    let usage_modal = Default::default();
+    let theme_picker = Default::default();
+    let settings_modal = Default::default();
+    let diff_modal = Default::default();
+    let keys_modal = Default::default();
+    let completion = Default::default();
+    let options = vec![
+        PermissionOption {
+            id: "allow".into(),
+            label: "Allow once".into(),
+            is_allow: true,
+        },
+        PermissionOption {
+            id: "deny".into(),
+            label: "Deny action".into(),
+            is_allow: false,
+        },
+    ];
+
+    let view = UiView {
+        thread: &thread,
+        thread_rev: None,
+        mode: ChatMode::Gpt,
+        bash_mode: false,
+        orch_dir: OrchDirection::GeminiToGpt,
+        safety: SafetyMode::Safe,
+        config: &config,
+        theme: &theme,
+        quota: &quota,
+        input_lines: &input_lines,
+        cursor_row: 0,
+        cursor_col: 0,
+        busy_label: None,
+        busy_elapsed_secs: None,
+        live_tps: None,
+        spinner_tick: 0,
+        active_plan_confirm: None,
+        active_permission: Some(PermissionOverlayView {
+            agent: AgentKind::Gpt,
+            title: "Выполнить команду",
+            detail: "$ echo synthetic_check",
+            options: &options,
+            selected: 0,
+        }),
+        active_question: None,
+        show_tool_details: false,
+        tasks: &[],
+        tasks_expanded: false,
+        queued_preview: None,
+        scroll_anchor_top: None,
+        chat_list: &chat_list,
+        model_picker: &model_picker,
+        usage_modal: &usage_modal,
+        theme_picker: &theme_picker,
+        settings_modal: &settings_modal,
+        diff_modal: &diff_modal,
+        keys_modal: &keys_modal,
+        search: None,
+        project_config_active: false,
+        completion: &completion,
+        pending_images: &[],
+        mouse_pos: None,
+        hovered_link: None,
+        feed_selection: None,
+        input_mouse_selection: None,
+        input_key_selection: None,
+        notice: None,
+    };
+
+    let mut cache = MarkdownRenderCache::default();
+    let mut terminal = Terminal::new(TestBackend::new(100, 28)).unwrap();
+    terminal
+        .draw(|f| {
+            render_app(f, &view, &mut cache);
+        })
+        .unwrap();
+    let text = buffer_text(terminal.backend().buffer());
+    assert!(text.contains(AgentKind::Gpt.label()), "missing agent label");
+    assert!(text.contains("Выполнить команду"), "missing title");
+    assert!(text.contains("$ echo synthetic_check"), "missing detail");
+    assert!(text.contains("1. Allow once"), "missing option 1");
+    assert!(text.contains("2. Deny action"), "missing option 2");
+    assert!(text.contains("Esc / n — отмена"), "missing cancel hint");
+}

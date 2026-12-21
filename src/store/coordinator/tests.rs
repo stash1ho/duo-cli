@@ -629,3 +629,75 @@ async fn coalesced_queue_collapses_rapid_saves_while_worker_is_blocked() {
     let on_disk = load_duo_thread_from(&paths.threads_dir, "c1").unwrap();
     assert_eq!(on_disk.messages[0].content, "v50");
 }
+
+#[tokio::test]
+async fn deleting_duo_chat_removes_unreferenced_managed_attachment_only() {
+    let root = make_temp_root("duo-attach-gc");
+    let paths = StorePaths::in_dir(&root.0);
+    fs::create_dir_all(&paths.attachments_dir).unwrap();
+    let ext_dir = root.0.join("external");
+    fs::create_dir_all(&ext_dir).unwrap();
+
+    let img_a = paths.attachments_dir.join("img_a.png");
+    let img_shared = paths.attachments_dir.join("img_shared.png");
+    let user_png = ext_dir.join("user.png");
+    fs::write(&img_a, b"\x89PNG\r\n\x1a\na").unwrap();
+    fs::write(&img_shared, b"\x89PNG\r\n\x1a\nshared").unwrap();
+    fs::write(&user_png, b"\x89PNG\r\n\x1a\nuser").unwrap();
+
+    let mut thread_a = make_thread("thread-a", "Chat A", "msg a");
+    thread_a.messages[0].images = vec![
+        img_a.to_string_lossy().to_string(),
+        img_shared.to_string_lossy().to_string(),
+        user_png.to_string_lossy().to_string(),
+    ];
+    let mut thread_b = make_thread("thread-b", "Chat B", "msg b");
+    thread_b.messages[0].images = vec![img_shared.to_string_lossy().to_string()];
+
+    let mut store = HistoryStore::new(paths.clone(), |_| {});
+    store.save_thread(thread_a).unwrap();
+    store.save_thread(thread_b).unwrap();
+    store
+        .set_pinned("duo:thread-b".into(), Some("thread-b".into()), true)
+        .unwrap();
+    store
+        .save_input_history(vec!["prompt1".into()], vec!["echo hi".into()])
+        .unwrap();
+    store.flush().await.unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for file_path in [
+            paths.threads_dir.join("thread-a.json"),
+            paths.threads_dir.join("thread-b.json"),
+            paths.meta_path.clone(),
+            paths.history_path.clone(),
+        ] {
+            let mode = fs::metadata(&file_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "expected 0o600 for {}", file_path.display());
+        }
+    }
+
+    store
+        .delete_chat("duo:thread-a".into(), Some("thread-a".into()), None, None)
+        .unwrap();
+    store.flush().await.unwrap();
+
+    assert!(!img_a.exists(), "unreferenced img_a.png should be deleted");
+    assert!(img_shared.exists(), "shared img_shared.png must remain");
+    assert!(user_png.exists(), "external user.png must remain");
+
+    store
+        .delete_chat("duo:thread-b".into(), Some("thread-b".into()), None, None)
+        .unwrap();
+    store.flush().await.unwrap();
+
+    assert!(
+        !img_shared.exists(),
+        "img_shared.png should be deleted once no threads reference it"
+    );
+    assert!(user_png.exists(), "external user.png must remain");
+
+    store.shutdown().await.unwrap();
+}
