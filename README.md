@@ -27,8 +27,8 @@
 - **Bidirectional Orchestration (`Ctrl+O`)** — run `Gemini → GPT` or `GPT → Gemini` in a structured **Plan → Execute → Review** loop with configurable iteration caps, optional plan confirmation, and instant cancellation (`Esc`).
 - **Seamless Model Handoff (`[MIX]`)** — continue existing `[AGY]` or `[GPT]` sessions and hand off context (`<handoff_context>`) when switching models.
 - **Unified History & Session Tools (`/chats`)** — browse `[AGY]`, `[GPT]`, and `[MIX]` threads in one list with workspace filters, pin/rename/delete, in-chat search (`Ctrl+F`), `/fork`, and Markdown `/export`.
-- **Interactive Settings & Per-Project Overrides (`/settings`)** — 4-tab modal backed by atomic saves to `~/.config/duo/config.toml` plus optional project-local `.duo.toml`.
-- **Developer Ergonomics** — colorized diff viewer (`/diff`), built-in `! bash` runner, model & reasoning effort picker (`Ctrl+P`), 5h/7d quota monitor (`/usage`), safety modes (`Plan` / `Safe` / `Auto`), customizable themes (`theme.toml`), and smooth ~60 FPS kinetic scrolling.
+- **Interactive Settings & Per-Project Overrides (`/settings`)** — six settings sections backed by atomic saves to `~/.config/duo/config.toml` plus optional project-local `.duo.toml`.
+- **Developer Ergonomics** — colorized diff viewer (`/diff`), built-in `! bash` runner, model & reasoning effort picker (`Alt+M` / `F2`), 5h/7d quota monitor (`/usage`), safety modes (`Plan` / `Safe` / `Auto`), customizable themes (`theme.toml`), and smooth ~60 FPS kinetic scrolling.
 
 > [!TIP]
 > Start `duo` inside any project directory with `duo -c` to jump straight back into your latest local conversation, or drop a `.duo.toml` in the repo root to pin project defaults.
@@ -107,31 +107,40 @@ flowchart TB
 
 | Key | Action |
 | --- | --- |
-| `Enter` | Send message (`Shift+Enter` / `Alt+Enter` for newline) |
-| `Shift+Tab` | Cycle mode (`Gemini` → `GPT` → `Orch`) |
-| `Tab` | Autocomplete `/` commands or `@` file references |
-| `Ctrl+O` | Flip orchestrator direction (`Gemini → GPT` ↔ `GPT → Gemini`) |
-| `Ctrl+S` | Cycle safety mode (`Plan` → `Safe` → `Auto`) |
-| `Ctrl+H` / `Ctrl+R` | Open unified chat history (`[AGY]`, `[GPT]`, `[MIX]`) |
-| `Ctrl+P` / `Ctrl+M` / `F2` / `Alt+M` | Open model & reasoning effort picker |
-| `Ctrl+F` / `Ctrl+/` (`n` / `N` / `F3`) | Search inside current chat and jump between matches (`Tab` exits typing) |
-| `Ctrl+D` | Open diff viewer (`c` copies current diff) |
-| `Ctrl+T` | Toggle collapsed/expanded tool call blocks |
-| `Ctrl+G` | Toggle task checklist panel |
-| `Ctrl+Y` | Copy last assistant reply |
-| `Alt+I` | Toggle busy send mode (`Send Immediately` / `Queue`) |
-| `Alt+↑` | Pop latest queued prompt back into input |
-| `Ctrl+N` | Start a new conversation |
-| `F4` | Open settings modal |
-| `F1` / `?` | Open interactive keybindings & commands reference |
-| `Esc` | Stop active generation/orchestration or close modal |
-| `Ctrl+C` / `Ctrl+Q` | Quit `duo` (`Ctrl+C` copies active selection first) |
-| `PageUp` / `PageDown` / Mouse | Smooth-scroll chat history |
+| `Enter` | Send a message. Shift+Enter, Alt+Enter or Ctrl+J insert a newline |
+| `Tab` | Complete a / command or @ path |
+| `Ctrl+P` / `Alt+P` | Command palette |
+| `Ctrl+R` / `Alt+H` | History. F3 or right-click opens chat actions |
+| `Alt+M` / `F2` | Model and reasoning effort |
+| `Shift+Tab` / `F5` | Gemini → GPT → Orch |
+| `Ctrl+O` / `Alt+O` | Orchestration direction |
+| `Alt+S` / `Ctrl+S` | Safety mode Plan → Safe → Auto |
+| `Alt+I` / `Alt+↑` | Toggle send mode / recall last queued prompt |
+| `Ctrl+N` / `Alt+N` | New chat |
+| `Ctrl+F` / `Ctrl+/` / `Alt+/` | Search. F3 and Shift+F3 move between matches |
+| `Ctrl+D` / `Alt+V` | View diff, press c to copy it |
+| `Ctrl+G` / `Ctrl+T` | Task panel / tool details |
+| `Ctrl+V` / `Ctrl+X` | Paste / cut selection or clear attachments |
+| `Ctrl+Y` / `Ctrl+Shift+C` | Copy the last reply |
+| `Alt+U` / `Alt+T` | Usage / theme |
+| `F4` / `Alt+,` | Settings. Ctrl+S saves, Esc cancels |
+| `F1` / `?` | Shortcut editor. The question mark works on empty input |
+| `Alt+Z` / `F8` | Standard → Minimal → Focus → Standard |
+| `PageUp` / `PageDown` / `Ctrl+End` | Scroll the feed / jump to bottom. Mouse wheel also works |
+| `Esc` | Close a dialog or stop generation |
+| `Ctrl+C` | Copies a selection, dismisses a dialog or stops generation first. When idle, press twice within 2.5 seconds to quit |
+| `F10` / `Ctrl+Q` | Quit Duo |
+
+These are the Standard defaults. See [all profiles, previews and Astra checks](docs/UX_REDESIGN_ASTRA.md). In Readline use Alt+/ for search and Alt+V for diff.
+
+Standard shows both panels. Minimal hides shortcut hints. Focus also hides the header. Model, safety and quota information stays visible. Duo remembers your selection. Legacy `compact_ui = true` maps to Focus, `false` maps to Standard. Clearing a chat and resetting all shortcuts require confirmation with Cancel selected by default.
 
 ### Slash Commands
 
 | Command | Purpose |
 | --- | --- |
+| `/palette` | Command palette |
+| `/compact`, `/compact standard`, `/compact minimal`, `/compact focus` | Cycle or select a layout |
 | `/gemini`, `/gpt`, `/orch [gemini\|gpt]` | Switch active agent mode and orchestrator direction |
 | `/mode [plan\|safe\|auto]` | Switch safety mode |
 | `/send-mode [queue\|immediate]`, `/immediate`, `/queue` | Control busy send behavior |
@@ -139,7 +148,7 @@ flowchart TB
 | `/project-config [status\|init\|reload]` | Manage project-local `.duo.toml` |
 | `/img [path\|clear]` | Attach or clear pending images |
 | `/chats` | Open unified history (scope & model filters, pin/rename/delete) |
-| `/model`, `/theme`, `/settings` | Pick models, switch theme, or configure all 4 settings tabs |
+| `/model`, `/theme`, `/settings` | Pick models, switch theme, or configure six settings sections |
 | `/diff`, `/find`, `/tasks` | View edited-file diffs, search conversation, toggle task panel |
 | `/usage`, `/keys`, `/help` | Inspect quotas & stats, open keybinding cheatsheet |
 | `/fork [name]`, `/export [path]`, `/new`, `/clear`, `/quit` | Branch chat, export to Markdown, reset, start new session, or quit |
