@@ -32,6 +32,7 @@ pub struct ChatListState {
     pub renaming: bool,
     pub rename_buf: String,
     pub confirm_delete: bool,
+    pub pending_delete: Option<ChatListEntry>,
 }
 
 impl ChatListState {
@@ -213,8 +214,16 @@ pub fn render_chat_list_modal(f: &mut Frame, v: &super::UiView<'_>, hits: &mut H
         !editing,
         t,
     );
+    let scope = if s.scope == ChatScope::AllPc {
+        "Все папки".to_owned()
+    } else {
+        format!("./{}", folder(&s.current_workspace))
+    };
+    let scope_w = (unicode_width::UnicodeWidthStr::width(scope.as_str()) + 2)
+        .min(r.width.saturating_div(2).max(10) as usize) as u16;
+    let filters_budget = r.width.saturating_sub(scope_w.saturating_add(1));
     let tabs = row(r, 1);
-    let mut x = 0;
+    let mut x: u16 = 0;
     for kind in [
         ChatKindFilter::All,
         ChatKindFilter::Mix,
@@ -229,9 +238,17 @@ pub fn render_chat_list_modal(f: &mut Frame, v: &super::UiView<'_>, hits: &mut H
         if r.width < 42 && kind != s.kind_filter {
             continue;
         }
+        let need = (unicode_width::UnicodeWidthStr::width(label) + 2) as u16;
+        if kind != s.kind_filter && x.saturating_add(need) > filters_budget {
+            continue;
+        }
+        let rem = filters_budget.saturating_sub(x);
+        if rem == 0 {
+            break;
+        }
         x += token(
             f,
-            cols(tabs, x, r.width),
+            cols(tabs, x, rem),
             label,
             kind == s.kind_filter,
             t,
@@ -239,22 +256,18 @@ pub fn render_chat_list_modal(f: &mut Frame, v: &super::UiView<'_>, hits: &mut H
             hits,
         );
     }
-    let scope = if s.scope == ChatScope::AllPc {
-        "Все папки".to_owned()
-    } else {
-        format!("./{}", folder(&s.current_workspace))
-    };
-    let w = (unicode_width::UnicodeWidthStr::width(scope.as_str()) + 2)
-        .min(r.width.saturating_sub(x) as usize) as u16;
-    token(
-        f,
-        cols(tabs, r.width - w, w),
-        &scope,
-        true,
-        t,
-        Hit::Scope,
-        hits,
-    );
+    let w = scope_w.min(r.width.saturating_sub(x));
+    if w > 0 {
+        token(
+            f,
+            cols(tabs, r.width - w, w),
+            &scope,
+            true,
+            t,
+            Hit::Scope,
+            hits,
+        );
+    }
     let body = Rect::new(r.x, r.y + 3, r.width, r.height.saturating_sub(5));
     let selected_idx = s.selected.min(n.saturating_sub(1));
     if s.loading || n == 0 {
@@ -399,6 +412,10 @@ pub fn render_chat_list_modal(f: &mut Frame, v: &super::UiView<'_>, hits: &mut H
                 f.render_widget(Paragraph::new(format!(" {label}")).style(style), a);
                 hits.push((a, Hit::Menu(j)));
             }
+            f.render_widget(
+                footer_line("↑/↓ Выбор   Enter Выполнить   Esc Закрыть", r.width, t),
+                foot,
+            );
         } else if s.renaming {
             search(
                 f,

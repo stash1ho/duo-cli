@@ -31,9 +31,9 @@ pub fn render_welcome(f: &mut Frame, area: Rect, v: &UiView<'_>) {
     );
     if roomy && t.rounded_borders {
         for (i, (d, u, o)) in [
-            ("┏━━╸", "╻  ╻", "╭──╮"),
+            ("┏━━╮", "╻  ╻", "╭──╮"),
             ("┃  ┃", "┃  ┃", "│  │"),
-            ("┗━━╸", "┗━━┛", "╰──╯"),
+            ("┗━━╯", "┗━━┛", "╰──╯"),
         ]
         .into_iter()
         .enumerate()

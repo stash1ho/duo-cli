@@ -24,10 +24,10 @@ use crate::ui::theme_picker::ThemePickerState;
 use crate::ui::usage_modal::UsageModalState;
 use crate::ui::{
     InputRowMap, MarkdownRenderCache, Osc8Run, ScreenCopyBlock, ScreenDotAnchor, ScreenLink,
-    SelectableRow,
+    ScreenToolGroup, SelectableRow,
 };
 use ratatui::layout::Rect;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -130,6 +130,7 @@ pub(super) struct ScrollState {
     pub(super) anim_target: Option<usize>,
     pub(super) anim_pos: Option<f64>,
     pub(super) bottom_bar: Option<Rect>,
+    pub(super) pin_tool_group: Option<(String, usize)>,
 }
 
 #[derive(Default)]
@@ -176,6 +177,12 @@ pub(super) struct TurnMetrics {
 pub(super) struct AgentRuntimeState {
     pub(super) busy_label: Option<String>,
     pub(super) streaming_msg_idx: Option<usize>,
+    pub(super) active_turn_uid: Option<String>,
+    pub(super) active_turn_start_idx: Option<usize>,
+    pub(super) active_turn_model: Option<String>,
+    pub(super) active_turn_agent: Option<AgentKind>,
+    pub(super) streaming_item_id: Option<String>,
+    pub(super) streamed_turn_text: String,
     pub(super) metrics: TurnMetrics,
     pub(super) cancel_tx: Option<watch::Sender<bool>>,
     pub(super) steer_tx: Option<mpsc::UnboundedSender<SteerMessage>>,
@@ -232,8 +239,11 @@ pub(super) struct ViewportState {
     pub(super) rendered_links: Vec<ScreenLink>,
     pub(super) copy_blocks: Vec<ScreenCopyBlock>,
     pub(super) dot_anchors: Vec<ScreenDotAnchor>,
+    pub(super) tool_groups: Vec<ScreenToolGroup>,
+    pub(super) all_tool_group_lines: std::sync::Arc<[(String, usize)]>,
     pub(super) hovered_copy_btn: bool,
     pub(super) hovered_dot: Option<u16>,
+    pub(super) hovered_tool_group: Option<String>,
     pub(super) feed_rect: Rect,
     pub(super) feed_rows: Vec<SelectableRow>,
     pub(super) input_rect: Rect,
@@ -254,6 +264,8 @@ impl ViewportState {
         links: Vec<ScreenLink>,
         copy_blocks: Vec<ScreenCopyBlock>,
         dot_anchors: Vec<ScreenDotAnchor>,
+        tool_groups: Vec<ScreenToolGroup>,
+        all_tool_group_lines: std::sync::Arc<[(String, usize)]>,
         feed_rect: Rect,
         feed_rows: Vec<SelectableRow>,
         input_rect: Rect,
@@ -263,6 +275,8 @@ impl ViewportState {
         self.rendered_links = links;
         self.copy_blocks = copy_blocks;
         self.dot_anchors = dot_anchors;
+        self.tool_groups = tool_groups;
+        self.all_tool_group_lines = all_tool_group_lines;
         self.feed_rect = feed_rect;
         self.feed_rows = feed_rows;
         self.input_rect = input_rect;
@@ -275,12 +289,14 @@ impl ViewportState {
             self.hovered_link = None;
             self.hovered_copy_btn = false;
             self.hovered_dot = None;
+            self.hovered_tool_group = None;
             return;
         }
         let Some((mx, my)) = self.mouse_pos else {
             self.hovered_link = None;
             self.hovered_copy_btn = false;
             self.hovered_dot = None;
+            self.hovered_tool_group = None;
             return;
         };
         if let Some(bar) = bottom_bar {
@@ -288,6 +304,7 @@ impl ViewportState {
                 self.hovered_link = None;
                 self.hovered_copy_btn = false;
                 self.hovered_dot = None;
+                self.hovered_tool_group = None;
                 return;
             }
         }
@@ -304,10 +321,15 @@ impl ViewportState {
             .iter()
             .find(|d| my == d.y && mx >= d.x_start && mx < d.x_end)
             .map(|d| d.y);
+        self.hovered_tool_group = self
+            .tool_groups
+            .iter()
+            .find(|g| my == g.y && mx >= g.x_start && mx < g.x_end)
+            .map(|g| g.group_id.clone());
     }
 
     pub(super) fn want_pointer(&self) -> bool {
-        self.hovered_link.is_some() || self.hovered_copy_btn
+        self.hovered_link.is_some() || self.hovered_copy_btn || self.hovered_tool_group.is_some()
     }
 
     pub(super) fn contains_feed(&self, col: u16, row: u16) -> bool {
@@ -482,6 +504,9 @@ pub(crate) struct App {
     pub(super) modals: ModalState,
     pub(super) prev_workspace: Option<String>,
     pub(super) show_tool_details: bool,
+    pub(super) expanded_tool_groups: HashMap<String, bool>,
+    pub(super) tool_groups_ui_rev: u64,
+    pub(super) focused_tool_group: Option<String>,
     pub(super) tasks: Vec<TaskStep>,
     pub(super) tasks_expanded: bool,
     pub(super) viewport: ViewportState,
@@ -594,6 +619,9 @@ impl App {
             },
             prev_workspace: None,
             show_tool_details,
+            expanded_tool_groups: HashMap::new(),
+            tool_groups_ui_rev: 0,
+            focused_tool_group: None,
             tasks: Vec::new(),
             tasks_expanded,
             viewport: ViewportState::default(),
@@ -758,6 +786,9 @@ impl App {
             },
             prev_workspace: None,
             show_tool_details: false,
+            expanded_tool_groups: HashMap::new(),
+            tool_groups_ui_rev: 0,
+            focused_tool_group: None,
             tasks: Vec::new(),
             tasks_expanded: false,
             viewport: ViewportState::default(),
@@ -886,9 +917,8 @@ impl App {
     #[cfg(test)]
     pub(crate) fn bench_start_streaming_turn(&mut self, agent: AgentKind) -> u64 {
         let turn_id = self.agent.next_turn_id();
-        self.agent.active_agent = Some(agent);
         self.agent.busy_label = Some("Streaming".to_string());
-        self.agent.streaming_msg_idx = None;
+        self.begin_agent_turn(agent, "bench-model".to_string());
         turn_id
     }
 

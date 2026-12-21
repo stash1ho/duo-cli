@@ -56,10 +56,12 @@ impl App {
                 let prev_hover = self.viewport.hovered_link.clone();
                 let prev_copy_hover = self.viewport.hovered_copy_btn;
                 let prev_dot_hover = self.viewport.hovered_dot;
+                let prev_tg_hover = self.viewport.hovered_tool_group.clone();
                 self.update_hovered_link();
                 if self.viewport.hovered_link != prev_hover
                     || self.viewport.hovered_copy_btn != prev_copy_hover
                     || self.viewport.hovered_dot != prev_dot_hover
+                    || self.viewport.hovered_tool_group != prev_tg_hover
                 {
                     self.needs_redraw = true;
                 }
@@ -295,6 +297,19 @@ impl App {
                 self.needs_redraw = true;
                 return;
             }
+        }
+        if let Some(tg) = self
+            .viewport
+            .tool_groups
+            .iter()
+            .find(|g| m.row == g.y && m.column >= g.x_start && m.column < g.x_end)
+            .cloned()
+        {
+            self.selection.mouse = None;
+            let rel_y = m.row.saturating_sub(self.viewport.feed_rect.y) as usize;
+            self.focused_tool_group = Some(tg.group_id.clone());
+            self.toggle_tool_group(&tg.group_id, Some(rel_y));
+            return;
         }
         let in_feed = self.viewport.contains_feed(m.column, m.row);
         let in_input = self.viewport.contains_input(m.column, m.row);

@@ -142,8 +142,13 @@ pub(super) fn render_permission_overlay(
         Style::default().fg(theme.c(&theme.muted)),
     )));
 
-    if let Some(active) = rows.get_mut((perm.selected + 1).saturating_sub(first)) {
-        active.style = Style::default().bg(theme.c(&theme.selection_bg));
+    if visible > 0 {
+        let active_row = 1 + perm.selected.saturating_sub(first);
+        if active_row >= 1 && active_row < rows.len().saturating_sub(1) {
+            if let Some(active) = rows.get_mut(active_row) {
+                active.style = Style::default().bg(theme.c(&theme.selection_bg));
+            }
+        }
     }
     f.render_widget(Paragraph::new(rows), inner);
 }
@@ -274,8 +279,13 @@ pub(super) fn render_question_overlay(
         Style::default().fg(theme.c(&theme.muted)),
     )));
 
-    if let Some(active) = rows.get_mut((qv.selected_opt + 1).saturating_sub(first)) {
-        active.style = Style::default().bg(theme.c(&theme.selection_bg));
+    if visible > 0 {
+        let active_row = 1 + qv.selected_opt.saturating_sub(first);
+        if active_row >= 1 && active_row < rows.len().saturating_sub(1) {
+            if let Some(active) = rows.get_mut(active_row) {
+                active.style = Style::default().bg(theme.c(&theme.selection_bg));
+            }
+        }
     }
     f.render_widget(Paragraph::new(rows), inner);
     None

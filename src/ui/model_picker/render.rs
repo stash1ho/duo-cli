@@ -91,8 +91,8 @@ pub fn render_model_picker_modal(f: &mut Frame, v: &UiView<'_>, hits: &mut Hits)
         let saved = m.id == current
             || (gem && is_agy_orchestrator_model(&current) && is_agy_orchestrator_model(&m.id));
         let a = cols(row(body, j as u16), 0, r.width - 1);
-        let id_col = if r.width >= 55 && m.id != m.display_name {
-            r.width / 2
+        let id_col = if r.width >= 72 && m.id != m.display_name {
+            (r.width * 2 / 5).min(36)
         } else {
             0
         };
@@ -206,8 +206,8 @@ pub fn render_model_picker_modal(f: &mut Frame, v: &UiView<'_>, hits: &mut Hits)
         let q = v.quota;
         let (short, long) = if !gem {
             (
-                q.codex_5h_used.map(|n| 100. - n),
-                q.codex_7d_used.map(|n| 100. - n),
+                q.codex_5h_used.map(|n| (100.0 - n).max(0.0)),
+                q.codex_7d_used.map(|n| (100.0 - n).max(0.0)),
             )
         } else if models.get(idx).is_some_and(|m| m.id.contains("claude")) {
             (q.agy_claude_5h_rem, q.agy_claude_7d_rem)
@@ -239,7 +239,7 @@ pub fn render_model_picker_modal(f: &mut Frame, v: &UiView<'_>, hits: &mut Hits)
     );
     if r.width >= 56 {
         let help = if is_orch {
-            "Tab поле   ← → значение"
+            "Tab поле   Alt+1/2 агент   ← → значение"
         } else if effort_rows > 0 {
             "Tab провайдер   ← → уровень"
         } else {

@@ -4,6 +4,7 @@ use super::*;
 pub enum Destructive {
     ClearChat,
     ResetKeys,
+    DeleteChat,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Confirmation {
@@ -17,9 +18,22 @@ impl Confirmation {
             accept: false,
         }
     }
+
+    pub fn delete_chat() -> Self {
+        Self {
+            action: Destructive::DeleteChat,
+            accept: false,
+        }
+    }
 }
-pub(crate) fn render_confirmation(f: &mut Frame, c: Confirmation, t: &Theme, hits: &mut Hits) {
-    let (title, details, yes) = match c.action {
+pub(crate) fn render_confirmation(
+    f: &mut Frame,
+    c: Confirmation,
+    detail_override: Option<&str>,
+    t: &Theme,
+    hits: &mut Hits,
+) {
+    let (title, default_details, yes) = match c.action {
         Destructive::ClearChat => (
             "Очистить переписку?",
             "Сообщения текущего чата и вложения черновика будут удалены.",
@@ -30,7 +44,13 @@ pub(crate) fn render_confirmation(f: &mut Frame, c: Confirmation, t: &Theme, hit
             "Все пользовательские сочетания заменятся клавишами профиля.",
             "Сбросить",
         ),
+        Destructive::DeleteChat => (
+            "Удалить чат?",
+            "Чат будет скрыт из списка и удалён из локальной истории Duo.",
+            "Удалить",
+        ),
     };
+    let details = detail_override.unwrap_or(default_details);
     let r = window(f, title, 68, 8, t);
     if r.height > 2 {
         f.render_widget(

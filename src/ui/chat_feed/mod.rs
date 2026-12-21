@@ -6,7 +6,6 @@ mod cache;
 pub(in crate::ui) use cache::FeedRenderCache;
 mod render;
 pub(super) use render::render_chat_feed;
-mod agy_tools;
 mod links;
 mod messages;
 pub(super) mod scrolling;
@@ -22,6 +21,7 @@ struct FeedLines {
     all_copy_blocks: Vec<FeedCopyBlock>,
     next_link_id_base: usize,
     dot_anchors: Vec<DotAnchor>,
+    tool_group_header: Option<(usize, String)>,
 }
 
 struct DotAnchor {

@@ -18,12 +18,20 @@ impl App {
             feed_res.links,
             feed_res.copy_blocks,
             feed_res.dot_anchors,
+            feed_res.tool_groups,
+            feed_res.all_tool_group_lines,
             feed_res.feed_rect,
             feed_res.feed_rows,
             feed_res.input_rect,
             feed_res.input_rows,
             feed_res.input_row_map,
         );
+        if let Some(resolved_anchor) = feed_res.resolved_anchor_top {
+            self.scroll.anchor_top = resolved_anchor;
+            self.scroll.anim_target = None;
+            self.scroll.anim_pos = None;
+            self.scroll.pin_tool_group = None;
+        }
         self.scroll
             .sync_after_render(feed_res.max_scroll, feed_res.scroll_bottom_bar);
         self.search.sync_matches(feed_res.search_matches);
@@ -214,6 +222,14 @@ impl App {
             active_permission,
             active_question,
             show_tool_details: self.show_tool_details,
+            expanded_tool_groups: &self.expanded_tool_groups,
+            tool_groups_ui_rev: self.tool_groups_ui_rev,
+            focused_tool_group: self.focused_tool_group.as_deref(),
+            scroll_pin_group: self
+                .scroll
+                .pin_tool_group
+                .as_ref()
+                .map(|(gid, rel)| (gid.as_str(), *rel)),
             tasks: &self.tasks,
             tasks_expanded: self.tasks_expanded,
             queued_preview,

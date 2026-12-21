@@ -18,7 +18,8 @@ use crate::ui::settings_modal::SettingsModalState;
 use crate::ui::theme_picker::ThemePickerState;
 use crate::ui::usage_modal::UsageModalState;
 use ratatui::layout::Rect;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct ScreenLink {
@@ -47,6 +48,15 @@ pub struct ScreenDotAnchor {
     pub x_end: u16,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenToolGroup {
+    pub y: u16,
+    pub x_start: u16,
+    pub x_end: u16,
+    pub group_id: String,
+    pub abs_line: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputRowMap {
     pub raw_row: usize,
@@ -62,6 +72,9 @@ pub struct FeedRenderResult {
     pub links: Vec<ScreenLink>,
     pub copy_blocks: Vec<ScreenCopyBlock>,
     pub dot_anchors: Vec<ScreenDotAnchor>,
+    pub tool_groups: Vec<ScreenToolGroup>,
+    pub all_tool_group_lines: Arc<[(String, usize)]>,
+    pub resolved_anchor_top: Option<Option<usize>>,
     pub scroll_bottom_bar: Option<Rect>,
     pub osc8_runs: Vec<Osc8Run>,
     pub cursor_pos: Option<(u16, u16)>,
@@ -129,6 +142,10 @@ pub struct UiView<'a> {
     pub active_permission: Option<PermissionOverlayView<'a>>,
     pub active_question: Option<QuestionOverlayView<'a>>,
     pub show_tool_details: bool,
+    pub expanded_tool_groups: &'a HashMap<String, bool>,
+    pub tool_groups_ui_rev: u64,
+    pub focused_tool_group: Option<&'a str>,
+    pub scroll_pin_group: Option<(&'a str, usize)>,
     pub tasks: &'a [TaskStep],
     pub tasks_expanded: bool,
     pub queued_preview: Option<(usize, &'a str)>,

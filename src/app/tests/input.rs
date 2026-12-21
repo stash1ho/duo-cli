@@ -336,7 +336,11 @@ fn stale_clipboard_paste_ignored_after_chat_switch_new_clear_submit_modal_and_qu
     app.reset_to_new_chat(false);
     assert_ignored(&mut app, ctx_new, "new_chat");
 
-    // 3. /clear
+    // 3. /clear (needs at least one message now that /clear checks ClearChat availability)
+    app.thread.messages.push(crate::types::ChatMessage::basic(
+        crate::types::MessageRole::User,
+        "msg to clear",
+    ));
     let ctx_clear = next_paste_ctx(&mut app);
     app.handle_slash_command("/clear");
     app.handle_key(crossterm::event::KeyEvent::from(

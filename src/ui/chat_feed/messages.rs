@@ -244,8 +244,8 @@ impl FeedLines {
         content_width: usize,
         msg: &ChatMessage,
         agent: &AgentKind,
-        md: &mut MarkdownCacheStore,
-        md_theme_hash: u64,
+        (md, md_theme_hash): (&mut MarkdownCacheStore, u64),
+        is_turn_final: bool,
     ) {
         let t = view.theme;
         let reply_width = content_width.saturating_sub(2).max(10);
@@ -329,7 +329,8 @@ impl FeedLines {
             }
         }
 
-        if view.config.show_response_stats
+        if is_turn_final
+            && view.config.show_response_stats
             && (!msg.content.trim().is_empty()
                 || msg.response_secs.is_some()
                 || msg.tokens_per_sec.is_some())
@@ -337,10 +338,12 @@ impl FeedLines {
             let lead = if agy_flush { "" } else { "  " };
             let mut stats = format!("{lead}{time_str}");
             if let Some(secs) = msg.response_secs {
-                stats.push_str(&format!(" · {secs:.1}s"));
+                stats.push_str(&format!(" · {}", crate::format::format_duration_f32(secs)));
             }
-            if let Some(tps) = msg.tokens_per_sec {
-                stats.push_str(&format!(" · {tps:.1} tok/s"));
+            if view.config.show_tokens_per_second {
+                if let Some(tps) = msg.tokens_per_sec {
+                    stats.push_str(&format!(" · {tps:.1} tok/s"));
+                }
             }
             self.lines.push(Line::from(Span::styled(
                 stats,
@@ -369,7 +372,7 @@ impl FeedLines {
         };
         let time_part = msg
             .response_secs
-            .map(|s| format!(" · {s:.1}s"))
+            .map(|s| format!(" · {}", crate::format::format_duration_f32(s)))
             .unwrap_or_default();
         let copy_btn = "[Копировать]";
         let cmd_budget = content_width

@@ -4,8 +4,7 @@ mod codex;
 mod shared;
 
 use crate::types::{
-    truncate_chars, AgentKind, BackendEvent, ChatMessage, DuoThread, MessageRole, SafetyMode,
-    SteerMessage,
+    AgentKind, BackendEvent, ChatMessage, DuoThread, MessageRole, SafetyMode, SteerMessage,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -87,11 +86,10 @@ pub fn build_prompt_with_handoff_opts(
         return (user_prompt.to_string(), next_sync_idx);
     }
 
-    // Collect newest-first within character budget so the most recent context is preserved.
-    let max_total_chars = 6000usize;
-    let mut used_chars = 0usize;
-    let mut selected_rev: Vec<String> = Vec::new();
-    for msg in unsynced.iter().rev().take(max_messages.clamp(1, 50)) {
+    // Coalesce consecutive Assistant segments from the same agent so chronological
+    // segmentation never evicts earlier turns or splits one reply across handoff slots.
+    let mut logical: Vec<(String, String)> = Vec::new();
+    for msg in unsynced {
         let who = match &msg.role {
             MessageRole::User => "User".to_string(),
             MessageRole::Assistant(a) => a.label().to_string(),
@@ -105,7 +103,41 @@ pub fn build_prompt_with_handoff_opts(
             },
             MessageRole::System => "System".to_string(),
         };
-        let snippet = truncate_chars(msg.content.trim(), 1200);
+        let text = msg.content.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if matches!(msg.role, MessageRole::Assistant(_)) {
+            if let Some((prev_who, prev_text)) = logical.last_mut() {
+                if prev_who == &who {
+                    prev_text.push_str("\n\n");
+                    prev_text.push_str(text);
+                    continue;
+                }
+            }
+        }
+        logical.push((who, text.to_string()));
+    }
+
+    // Collect newest-first within character budget so the most recent context is preserved.
+    let max_total_chars = 6000usize;
+    let mut used_chars = 0usize;
+    let mut selected_rev: Vec<String> = Vec::new();
+    for (who, body) in logical.iter().rev().take(max_messages.clamp(1, 50)) {
+        let snippet = if body.chars().count() > 1200 {
+            let head: String = body.chars().take(480).collect();
+            let tail: String = body
+                .chars()
+                .rev()
+                .take(700)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            format!("{head}\n…\n{tail}")
+        } else {
+            body.clone()
+        };
         let entry = format!("[{who}]: {snippet}\n\n");
         let entry_chars = entry.chars().count();
         if used_chars + entry_chars > max_total_chars {

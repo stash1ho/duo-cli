@@ -55,6 +55,11 @@ fn test_apply_tool_update_in_place() {
             summary: "run cargo test".to_string(),
             target: Some("cargo test".to_string()),
             diff: None,
+            tool_name: None,
+            command: None,
+            files: Vec::new(),
+            output: None,
+            error: None,
         },
     );
     assert_eq!(app.thread.messages.len(), 1);
@@ -72,6 +77,11 @@ fn test_apply_tool_update_in_place() {
             summary: "run cargo test (ok)".to_string(),
             target: None,
             diff: None,
+            tool_name: None,
+            command: None,
+            files: Vec::new(),
+            output: None,
+            error: None,
         },
     );
     assert_eq!(app.thread.messages.len(), 1);
@@ -134,14 +144,10 @@ fn test_send_immediately_steers_active_turn_and_ignores_stale_events() {
     assert!(app.agent.queued_prompts.is_empty());
     let steered = srx.try_recv().expect("expected SteerMessage on steer_tx");
     assert_eq!(steered.prompt, "Уточнение сразу");
-    assert_eq!(app.thread.messages.len(), 4);
+    assert_eq!(app.thread.messages.len(), 3);
     assert!(matches!(app.thread.messages[2].role, MessageRole::User));
     assert_eq!(app.thread.messages[2].content, "Уточнение сразу");
-    assert!(matches!(
-        app.thread.messages[3].role,
-        MessageRole::Assistant(AgentKind::Gpt)
-    ));
-    assert_eq!(app.agent.streaming_msg_idx, Some(3));
+    assert_eq!(app.agent.streaming_msg_idx, None);
 
     // Stale events from an older turn_id are ignored cleanly.
     app.handle_app_event(AppEvent::SingleBackend(
@@ -150,7 +156,7 @@ fn test_send_immediately_steers_active_turn_and_ignores_stale_events() {
         BackendEvent::Error("stale cancel".into()),
     ));
     assert!(app.agent.busy_label.is_some());
-    assert_eq!(app.thread.messages.len(), 4);
+    assert_eq!(app.thread.messages.len(), 3);
 }
 
 #[test]
@@ -170,6 +176,11 @@ fn test_apply_tool_update_scopes_to_current_turn_and_no_double_prefix() {
             summary: "Thought for 5s (turn 1)".into(),
             target: None,
             diff: None,
+            tool_name: None,
+            command: None,
+            files: Vec::new(),
+            output: None,
+            error: None,
         },
     );
     app.thread.messages.push(ChatMessage::basic(
@@ -197,6 +208,11 @@ fn test_apply_tool_update_scopes_to_current_turn_and_no_double_prefix() {
             summary: "Thought for 1s (turn 2)".into(),
             target: None,
             diff: None,
+            tool_name: None,
+            command: None,
+            files: Vec::new(),
+            output: None,
+            error: None,
         },
     );
     // Empty call_id search_web -> must keep single prefix and NOT collide with another empty call_id.
@@ -209,6 +225,11 @@ fn test_apply_tool_update_scopes_to_current_turn_and_no_double_prefix() {
             summary: "agy: search query one".into(),
             target: Some("query one".into()),
             diff: None,
+            tool_name: None,
+            command: None,
+            files: Vec::new(),
+            output: None,
+            error: None,
         },
     );
     app.apply_tool_update(
@@ -220,6 +241,11 @@ fn test_apply_tool_update_scopes_to_current_turn_and_no_double_prefix() {
             summary: "agy: search query two".into(),
             target: Some("query two".into()),
             diff: None,
+            tool_name: None,
+            command: None,
+            files: Vec::new(),
+            output: None,
+            error: None,
         },
     );
 
@@ -228,12 +254,12 @@ fn test_apply_tool_update_scopes_to_current_turn_and_no_double_prefix() {
         "agy: Thought for 5s (turn 1)"
     );
     assert_eq!(
-        app.thread.messages[4].content,
+        app.thread.messages[5].content,
         "agy: Thought for 1s (turn 2)"
     );
-    assert_eq!(app.thread.messages[5].content, "agy: search query one");
-    assert_eq!(app.thread.messages[6].content, "agy: search query two");
-    assert!(app.thread.messages[5].tool_call_id.is_none());
+    assert_eq!(app.thread.messages[6].content, "agy: search query one");
+    assert_eq!(app.thread.messages[7].content, "agy: search query two");
+    assert!(app.thread.messages[6].tool_call_id.is_none());
 }
 
 #[tokio::test]

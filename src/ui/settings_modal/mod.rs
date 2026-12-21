@@ -64,12 +64,16 @@ pub struct SettingsModalState {
 }
 
 impl SettingsModalState {
+    pub fn refresh_binaries(&mut self, cfg: &AppConfig) {
+        self.binaries = [
+            AppConfig::binary_exists(&cfg.agy_bin),
+            AppConfig::binary_exists(&cfg.codex_bin),
+        ];
+    }
+
     pub fn open_with(&mut self, current: &AppConfig) {
         self.open = true;
-        self.binaries = [
-            AppConfig::binary_exists(&current.agy_bin),
-            AppConfig::binary_exists(&current.codex_bin),
-        ];
+        self.refresh_binaries(current);
         self.active_tab = SettingsTab::Startup;
         self.selected = 0;
         self.original = Some(current.clone());
@@ -81,7 +85,7 @@ impl SettingsModalState {
         match tab {
             SettingsTab::Startup => 8,
             SettingsTab::Orchestrator => 5,
-            SettingsTab::Interface => 7,
+            SettingsTab::Interface => 8,
             SettingsTab::Controls => 3,
             SettingsTab::Privacy => 3,
             SettingsTab::System => 6,
@@ -120,7 +124,7 @@ impl SettingsModalState {
     pub fn selected_action(&self) -> Option<SettingsAction> {
         match (self.active_tab, self.selected) {
             (SettingsTab::Orchestrator, 4) => Some(SettingsAction::OpenModelPicker),
-            (SettingsTab::Interface, 6) => Some(SettingsAction::OpenThemePicker),
+            (SettingsTab::Interface, 7) => Some(SettingsAction::OpenThemePicker),
             (SettingsTab::Controls, 2) => Some(SettingsAction::OpenKeys),
             (SettingsTab::System, 0 | 1 | 5) => Some(SettingsAction::EditText),
             _ => None,
@@ -160,10 +164,7 @@ impl SettingsModalState {
             (SettingsTab::System, 5) => cfg.bash_shell = val,
             _ => return false,
         }
-        self.binaries = [
-            AppConfig::binary_exists(&cfg.agy_bin),
-            AppConfig::binary_exists(&cfg.codex_bin),
-        ];
+        self.refresh_binaries(cfg);
         self.editing_text = false;
         self.text_buf.clear();
         true
@@ -235,7 +236,8 @@ impl SettingsModalState {
                     }
                 }
                 4 => cfg.show_response_stats = !cfg.show_response_stats,
-                5 => cfg.default_show_tool_details = !cfg.default_show_tool_details,
+                5 => cfg.show_tokens_per_second = !cfg.show_tokens_per_second,
+                6 => cfg.default_show_tool_details = !cfg.default_show_tool_details,
                 _ => {}
             },
             SettingsTab::Privacy => match self.selected {

@@ -227,9 +227,12 @@ impl App {
     }
 
     pub(super) fn spawn_agy_usage_fetch(&mut self) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
         let agy_bin = self.config.agy_bin.clone();
         let tx = self.tx.clone();
-        let task = tokio::spawn(async move {
+        let task = handle.spawn(async move {
             if let Some(snap) = fetch_agy_usage(&agy_bin).await {
                 let _ = tx.send(AppEvent::AgyUsageLoaded(snap));
             }

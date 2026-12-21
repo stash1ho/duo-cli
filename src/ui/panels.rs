@@ -204,13 +204,17 @@ pub(super) fn render_pinned_thinking_bar(f: &mut Frame, area: Rect, view: &UiVie
     let bg = t.c(&t.bg);
     let frame = SPINNER_FRAMES[view.spinner_tick % SPINNER_FRAMES.len()];
     let secs = view.busy_elapsed_secs.unwrap_or(0);
-    let tps_part = view
-        .live_tps
-        .map(|tps| format!(" · {tps:.1} tok/s"))
-        .unwrap_or_default();
+    let dur_str = crate::format::format_duration_secs(secs);
+    let tps_part = if view.config.show_tokens_per_second {
+        view.live_tps
+            .map(|tps| format!(" · {tps:.1} tok/s"))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
 
     let suffix = format!(
-        "   {secs} с{tps_part}   ·   {}   ·   Esc стоп",
+        "   {dur_str}{tps_part}   ·   {}   ·   Esc стоп",
         view.config.busy_send_mode.short_label()
     );
     let label_budget = (area.width as usize)

@@ -1,6 +1,6 @@
 use crate::backend::codex::parsing::parse_codex_plan_steps;
 use crate::backend::codex::tools::{
-    codex_tool_descriptor, extract_codex_file_diff, thought_update,
+    codex_tool_descriptor, extract_codex_file_diff, extract_codex_tool_details, thought_update,
 };
 use crate::types::{BackendEvent, ToolCallUpdate, ToolCategory, ToolStatus};
 use serde_json::Value;
@@ -12,6 +12,7 @@ pub(super) struct CodexAppState {
     pub(super) turn_id: Option<String>,
     pub(super) thoughts: HashMap<String, String>,
     pub(super) accumulated: String,
+    active_agent_item_id: Option<String>,
     item_texts: HashMap<String, String>,
     completed_messages: HashSet<String>,
     seen_tools: HashSet<String>,
@@ -32,6 +33,7 @@ impl CodexAppState {
     pub(super) fn steer_applied(&mut self) -> [BackendEvent; 2] {
         // Keep per-item prefixes to deduplicate late item/completed notifications.
         self.accumulated.clear();
+        self.active_agent_item_id = None;
         [
             BackendEvent::SteerApplied("GPT: запрос внедрён в текущий ход (turn/steer)".into()),
             BackendEvent::PromptSent,
@@ -50,6 +52,10 @@ impl CodexAppState {
             BackendEvent::Error(msg.into())
         } else if status == Some("failed") {
             BackendEvent::Error("Ход Codex завершился с ошибкой".into())
+        } else if self.accumulated.trim().is_empty() && !self.seen_tools.is_empty() {
+            BackendEvent::Done {
+                final_text: String::new(),
+            }
         } else if self.accumulated.trim().is_empty() {
             BackendEvent::Error("codex завершил ход без текстового ответа".into())
         } else {
@@ -95,7 +101,15 @@ impl CodexAppState {
             "item/agentMessage/delta" => {
                 if let Some(delta) = params.get("delta").and_then(Value::as_str) {
                     if !delta.is_empty() {
-                        if let Some(item_id) = params.get("itemId").and_then(Value::as_str) {
+                        if let Some(item_id) = params
+                            .get("itemId")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                        {
+                            if self.active_agent_item_id.as_deref() != Some(item_id) {
+                                self.active_agent_item_id = Some(item_id.to_string());
+                                events.push(BackendEvent::TextItemBoundary(item_id.to_string()));
+                            }
                             self.item_texts
                                 .entry(item_id.to_string())
                                 .or_default()
@@ -120,6 +134,7 @@ impl CodexAppState {
                             } else {
                                 None
                             };
+                            let details = extract_codex_tool_details(item, false);
                             events.push(BackendEvent::ToolUpdate(ToolCallUpdate {
                                 call_id: iid,
                                 category,
@@ -127,6 +142,11 @@ impl CodexAppState {
                                 summary,
                                 target,
                                 diff,
+                                tool_name: details.tool_name,
+                                command: details.command,
+                                files: details.files,
+                                output: details.output,
+                                error: details.error,
                             }));
                         }
                     }
@@ -150,17 +170,29 @@ impl CodexAppState {
                                     self.item_texts.get(&iid).map(String::as_str).unwrap_or("");
                                 if let Some(rest) = text.strip_prefix(prev) {
                                     if !rest.is_empty() {
+                                        if !iid.is_empty()
+                                            && self.active_agent_item_id.as_deref()
+                                                != Some(iid.as_str())
+                                        {
+                                            self.active_agent_item_id = Some(iid.clone());
+                                            events.push(BackendEvent::TextItemBoundary(iid));
+                                        }
                                         if !self.accumulated.is_empty() && prev.is_empty() {
                                             self.accumulated.push_str("\n\n");
-                                            events.push(BackendEvent::TextDelta("\n\n".into()));
                                         }
                                         self.accumulated.push_str(rest);
                                         events.push(BackendEvent::TextDelta(rest.to_string()));
                                     }
                                 } else if prev.is_empty() && !text.is_empty() {
+                                    if !iid.is_empty()
+                                        && self.active_agent_item_id.as_deref()
+                                            != Some(iid.as_str())
+                                    {
+                                        self.active_agent_item_id = Some(iid.clone());
+                                        events.push(BackendEvent::TextItemBoundary(iid));
+                                    }
                                     if !self.accumulated.is_empty() {
                                         self.accumulated.push_str("\n\n");
-                                        events.push(BackendEvent::TextDelta("\n\n".into()));
                                     }
                                     self.accumulated.push_str(text);
                                     events.push(BackendEvent::TextDelta(text.to_string()));
@@ -189,25 +221,41 @@ impl CodexAppState {
                                     .get("exitCode")
                                     .and_then(Value::as_i64)
                                     .is_some_and(|c| c != 0);
+                                let cancelled = st_str.eq_ignore_ascii_case("cancelled")
+                                    || st_str.eq_ignore_ascii_case("canceled")
+                                    || st_str.eq_ignore_ascii_case("interrupted");
                                 let failed = st_str.eq_ignore_ascii_case("failed")
                                     || st_str.eq_ignore_ascii_case("declined")
+                                    || st_str.eq_ignore_ascii_case("error")
                                     || bad_exit;
+                                let status = if cancelled {
+                                    ToolStatus::Cancelled
+                                } else if failed {
+                                    ToolStatus::Error
+                                } else {
+                                    ToolStatus::Success
+                                };
                                 let diff = if category == ToolCategory::Edit {
                                     extract_codex_file_diff(item)
                                 } else {
                                     None
                                 };
+                                let details = extract_codex_tool_details(item, failed);
+                                if !iid.is_empty() {
+                                    self.seen_tools.insert(iid.clone());
+                                }
                                 events.push(BackendEvent::ToolUpdate(ToolCallUpdate {
                                     call_id: iid,
                                     category,
-                                    status: if failed {
-                                        ToolStatus::Error
-                                    } else {
-                                        ToolStatus::Success
-                                    },
+                                    status,
                                     summary,
                                     target,
                                     diff,
+                                    tool_name: details.tool_name,
+                                    command: details.command,
+                                    files: details.files,
+                                    output: details.output,
+                                    error: details.error,
                                 }));
                             }
                         }

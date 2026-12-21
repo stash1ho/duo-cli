@@ -154,7 +154,7 @@ impl App {
         if finished {
             let turn_secs = self.agent.metrics.elapsed_secs_u64().unwrap_or(0);
             self.agent.busy_label = None;
-            self.agent.streaming_msg_idx = None;
+            self.clear_active_turn_tracking();
             self.agent.cancel_tx = None;
             self.agent.steer_tx = None;
             self.agent.active_agent = None;
@@ -177,7 +177,8 @@ impl App {
             if self.config.notify_on_long_turn_secs > 0
                 && turn_secs >= self.config.notify_on_long_turn_secs
             {
-                maybe_notify_user(&format!("{}: ответ завершён ({turn_secs}с)", agent.label()));
+                let dur = crate::format::format_duration_secs(turn_secs);
+                maybe_notify_user(&format!("{}: ответ завершён ({dur})", agent.label()));
             }
             self.spawn_quota_refresh();
             if agent == AgentKind::Gemini {

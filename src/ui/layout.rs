@@ -222,9 +222,7 @@ pub fn render_app(
         }
     }
     let hits = &mut feed_res.hits;
-    if let Some(c) = view.confirmation {
-        super::components::render_confirmation(f, c, view.theme, hits);
-    } else if view.command_palette.open {
+    if view.command_palette.open {
         render_command_palette(
             f,
             view.command_palette,
@@ -248,30 +246,67 @@ pub fn render_app(
     } else if view.keys_modal.open {
         render_keys_modal(f, view.keys_modal, view.config, view.theme);
     }
-
-    if let Some(note) = view.notice.filter(|_| root.height >= 6) {
-        let t = view.theme;
-        let lower = note.to_lowercase();
-        let color = if lower.contains("ошиб") || lower.contains("не удалось") {
-            &t.err_color
-        } else if lower.contains("недоступно") || lower.contains("черновик") {
-            &t.warn_color
+    if let Some(c) = view.confirmation {
+        let had_underlay = view.command_palette.open
+            || view.chat_list.open
+            || view.model_picker.open
+            || view.usage_modal.open
+            || view.theme_picker.open
+            || view.settings_modal.open
+            || view.diff_modal.open
+            || view.keys_modal.open;
+        if had_underlay {
+            hits.clear();
+            let shade = view.theme.c(&view.theme.border);
+            for cell in f.buffer_mut().content.iter_mut() {
+                if cell.symbol() != " " {
+                    cell.set_fg(shade);
+                }
+            }
+        }
+        let detail_override = if c.action == super::Destructive::DeleteChat {
+            view.chat_list.pending_delete.as_ref().map(|e| {
+                format!(
+                    "Чат «{}» будет скрыт из списка и удалён из локальной истории Duo.",
+                    super::components::clip(&e.title, 44)
+                )
+            })
         } else {
-            &t.accent
+            None
         };
-        let width = (note.width() + 4).min(root.width as usize) as u16;
-        let a = ratatui::layout::Rect::new(root.right() - width, root.y, width, 1);
-        let text = super::components::clip(note, width.saturating_sub(2));
-        f.render_widget(
-            ratatui::widgets::Paragraph::new(text)
-                .centered()
-                .style(Style::default().fg(t.c(color)).bg(t.c(&t.selection_bg))),
-            a,
-        );
-        feed_res.osc8_runs.retain(|run| run.y != a.y);
-        feed_res
-            .links
-            .retain(|link| link.y != a.y || link.x_end < a.x);
+        super::components::render_confirmation(f, c, detail_override.as_deref(), view.theme, hits);
+    }
+
+    if modal_open {
+        if let Some(note) = view
+            .notice
+            .filter(|_| chunks[9].height > 0 && root.width >= 16)
+        {
+            let t = view.theme;
+            let lower = note.to_lowercase();
+            let color = if lower.contains("ошиб") || lower.contains("не удалось") {
+                &t.err_color
+            } else if lower.contains("недоступно") || lower.contains("черновик") {
+                &t.warn_color
+            } else {
+                &t.accent
+            };
+            let max_w = (chunks[9].width as usize).saturating_sub(2).min(64);
+            let width = (note.width() + 2).min(max_w) as u16;
+            let a = ratatui::layout::Rect::new(
+                chunks[9].right().saturating_sub(width),
+                chunks[9].y,
+                width,
+                1,
+            );
+            let text = super::components::clip(note, width.saturating_sub(2));
+            f.render_widget(
+                ratatui::widgets::Paragraph::new(format!(" {text} "))
+                    .right_aligned()
+                    .style(Style::default().fg(t.c(color)).bg(t.c(&t.selection_bg))),
+                a,
+            );
+        }
     }
     feed_res
 }

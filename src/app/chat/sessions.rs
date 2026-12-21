@@ -18,6 +18,7 @@ impl App {
                 self.mode = ChatMode::Gpt;
             }
             self.thread.replace(t);
+            self.clear_tool_group_ui_state();
             self.skills = discover_local_skills(&self.thread.workspace);
             self.sync_history_from_thread();
             if synced {
@@ -34,6 +35,7 @@ impl App {
             t.last_synced_agy_idx = agy_msgs.len();
             t.messages = agy_msgs;
             self.thread.replace(t);
+            self.clear_tool_group_ui_state();
             self.skills = discover_local_skills(&self.thread.workspace);
             self.mode = mode_override.unwrap_or(ChatMode::Gemini);
             self.sync_history_from_thread();
@@ -47,6 +49,7 @@ impl App {
             t.last_synced_codex_idx = codex_msgs.len();
             t.messages = codex_msgs;
             self.thread.replace(t);
+            self.clear_tool_group_ui_state();
             self.skills = discover_local_skills(&self.thread.workspace);
             self.mode = mode_override.unwrap_or(ChatMode::Gpt);
             self.sync_history_from_thread();
@@ -75,6 +78,7 @@ impl App {
                     self.mode = ChatMode::Gpt;
                 }
                 self.thread.replace(t);
+                self.clear_tool_group_ui_state();
                 self.reload_project_config(false);
                 self.skills = discover_local_skills(&self.thread.workspace);
                 self.tasks.clear();
@@ -114,6 +118,7 @@ impl App {
             self.mode = mode_override.unwrap_or(ChatMode::Gpt);
         }
         self.thread.replace(t);
+        self.clear_tool_group_ui_state();
         self.reload_project_config(false);
         self.skills = discover_local_skills(&self.thread.workspace);
         self.tasks.clear();
@@ -140,6 +145,7 @@ impl App {
         }
         self.thread
             .replace(DuoThread::new(self.thread.workspace.clone()));
+        self.clear_tool_group_ui_state();
         self.set_bash_mode(false);
         self.modals.clear_overlays();
         self.clear_pending_images();

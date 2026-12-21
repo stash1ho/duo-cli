@@ -33,12 +33,7 @@ impl App {
             }
             "/palette" | "/cmd" | "/commands" => self.open_command_palette(),
             "/tools" => {
-                self.show_tool_details = !self.show_tool_details;
-                self.set_notice(if self.show_tool_details {
-                    "Показаны все шаги инструментов"
-                } else {
-                    "Шаги инструментов свёрнуты"
-                });
+                self.toggle_all_tool_groups();
             }
             "/compact" | "/zen" => match arg.to_ascii_lowercase().as_str() {
                 "" => self.toggle_compact_ui(),
@@ -156,11 +151,7 @@ impl App {
             "/model" | "/models" => self.open_model_picker(),
             "/new" => self.new_chat(),
             "/clear" => {
-                if self.agent.is_busy() {
-                    self.set_notice("Сначала остановите генерацию");
-                } else {
-                    self.modals.confirmation = Some(crate::ui::Confirmation::clear());
-                }
+                self.request_clear_chat();
             }
             "/tasks" => {
                 self.tasks_expanded = !self.tasks_expanded;

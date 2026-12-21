@@ -228,7 +228,7 @@ pub(super) fn render_status_bar(
     }
 
     let base_right_w: usize = base_right_spans.iter().map(|s| s.content.width()).sum();
-    let inline_note = {
+    let inline_note = view.notice.map(str::to_owned).or_else(|| {
         view.hovered_link.map(|u| {
             let act = match view.config.link_click_mode {
                 LinkClickMode::PlainClick => "Клик",
@@ -236,7 +236,7 @@ pub(super) fn render_status_bar(
             };
             format!("{act}: {}", markdown::short_link_label(u))
         })
-    };
+    });
     let mut right_spans = Vec::new();
     if let Some(msg) = inline_note {
         let min_left = if area.width >= 48 { 16 } else { 8 };

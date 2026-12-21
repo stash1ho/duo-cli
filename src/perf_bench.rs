@@ -212,6 +212,13 @@ fn synth_message(idx: usize, role: MessageRole, content: String) -> ChatMessage 
         tool_category: None,
         tool_target: None,
         tool_diff: None,
+        turn_id: None,
+        item_id: None,
+        tool_name: None,
+        tool_command: None,
+        tool_files: Vec::new(),
+        tool_output: None,
+        tool_error: None,
     }
 }
 

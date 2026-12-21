@@ -152,6 +152,7 @@ pub enum ToolStatus {
     Running,
     Success,
     Error,
+    Cancelled,
     Thought,
 }
 
@@ -191,6 +192,11 @@ pub struct ToolCallUpdate {
     pub summary: String,
     pub target: Option<String>,
     pub diff: Option<String>,
+    pub tool_name: Option<String>,
+    pub command: Option<String>,
+    pub files: Vec<String>,
+    pub output: Option<String>,
+    pub error: Option<String>,
 }
 
 /// A single rendered message in a DuoThread.
@@ -217,6 +223,20 @@ pub struct ChatMessage {
     pub tool_target: Option<String>,
     #[serde(default)]
     pub tool_diff: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_output: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_error: Option<String>,
 }
 
 impl ChatMessage {
@@ -235,6 +255,13 @@ impl ChatMessage {
             tool_category: None,
             tool_target: None,
             tool_diff: None,
+            turn_id: None,
+            item_id: None,
+            tool_name: None,
+            tool_command: None,
+            tool_files: Vec::new(),
+            tool_output: None,
+            tool_error: None,
         }
     }
 }
@@ -420,6 +447,7 @@ pub enum BackendEvent {
     PromptSent,
     SteerApplied(String),
     SteerFallback(SteerMessage),
+    TextItemBoundary(String),
     TextDelta(String),
     ToolUpdate(ToolCallUpdate),
     TasksUpdated(Vec<TaskStep>),

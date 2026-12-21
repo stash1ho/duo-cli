@@ -99,6 +99,26 @@ impl App {
 
     pub(super) fn editor_key(&mut self, key: KeyEvent) {
         let is_press = key.kind == KeyEventKind::Press;
+        if let Some(gid) = self.focused_tool_group.clone() {
+            if is_press {
+                match key.code {
+                    KeyCode::Enter | KeyCode::Char(' ') if key.modifiers.is_empty() => {
+                        self.toggle_tool_group(&gid, None);
+                        return;
+                    }
+                    KeyCode::Esc => {
+                        self.focused_tool_group = None;
+                        self.tool_groups_ui_rev = self.tool_groups_ui_rev.wrapping_add(1);
+                        self.needs_redraw = true;
+                        return;
+                    }
+                    _ => {
+                        self.focused_tool_group = None;
+                        self.tool_groups_ui_rev = self.tool_groups_ui_rev.wrapping_add(1);
+                    }
+                }
+            }
+        }
         match key.code {
             KeyCode::Esc if is_press => {
                 if self.selection.mouse.is_some() || self.selection.input_anchor.is_some() {

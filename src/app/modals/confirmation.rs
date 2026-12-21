@@ -11,9 +11,24 @@ impl App {
             return;
         };
         match key.code {
-            KeyCode::Esc | KeyCode::Char('n' | 'N' | 'н' | 'Н') => return,
-            KeyCode::Char('c' | 'с') if key.modifiers.contains(KeyModifiers::CONTROL) => return,
-            KeyCode::Enter if !c.accept => return,
+            KeyCode::Esc | KeyCode::Char('n' | 'N' | 'н' | 'Н') => {
+                if c.action == Destructive::DeleteChat {
+                    self.modals.chat_list.pending_delete = None;
+                }
+                return;
+            }
+            KeyCode::Char('c' | 'с') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                if c.action == Destructive::DeleteChat {
+                    self.modals.chat_list.pending_delete = None;
+                }
+                return;
+            }
+            KeyCode::Enter if !c.accept => {
+                if c.action == Destructive::DeleteChat {
+                    self.modals.chat_list.pending_delete = None;
+                }
+                return;
+            }
             KeyCode::Enter | KeyCode::Char('y' | 'Y' | 'д' | 'Д')
                 if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT => {}
             code => {
@@ -32,6 +47,34 @@ impl App {
                 self.base_config.custom_keybinds.clear();
                 self.save_keybind_config("Назначения сброшены");
             }
+            Destructive::DeleteChat => {
+                if let Some(entry) = self.modals.chat_list.pending_delete.take() {
+                    let key = crate::store::chat_entry_key(&entry);
+                    let old_title = entry.title.clone();
+                    let was_active =
+                        entry.duo_thread_id.as_deref() == Some(self.thread.id.as_str());
+                    let del_res = self.history.delete_chat(
+                        key.clone(),
+                        entry.duo_thread_id.clone(),
+                        entry.agy_id.clone(),
+                        entry.codex_id.clone(),
+                    );
+                    self.modals
+                        .chat_list
+                        .items
+                        .retain(|it| crate::store::chat_entry_key(it) != key);
+                    self.modals.chat_list.reindex();
+                    let max_idx = self.modals.chat_list.filtered().len().saturating_sub(1);
+                    self.modals.chat_list.selected = self.modals.chat_list.selected.min(max_idx);
+                    if was_active {
+                        self.reset_to_new_chat(false);
+                    }
+                    match del_res {
+                        Ok(()) => self.set_notice(format!("Чат удалён: {old_title}")),
+                        Err(e) => self.set_notice(format!("Ошибка сохранения: {e}")),
+                    }
+                }
+            }
             Destructive::ClearChat => {
                 if self.agent.is_busy() {
                     self.set_notice("Сначала остановите генерацию");
@@ -46,6 +89,7 @@ impl App {
                 self.agent.queued_prompts.clear();
                 self.clear_pending_images();
                 self.selection.mouse = None;
+                self.clear_tool_group_ui_state();
                 self.close_search();
                 self.scroll_to_bottom();
                 self.viewport.clear_cache();

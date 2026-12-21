@@ -12,7 +12,7 @@ impl App {
         if self.modals.confirmation.is_some()
             && key.code != KeyCode::F(10)
             && !(key.modifiers == KeyModifiers::CONTROL
-                && matches!(key.code, KeyCode::Char('q' | 'й')))
+                && matches!(key.code, KeyCode::Char(c) if matches!(c.to_lowercase().next().unwrap_or(c), 'q' | 'й')))
         {
             self.ctrl_c_armed_at = None;
             self.confirmation_key(key);
@@ -122,8 +122,10 @@ impl App {
                         let txt = self.extract_current_mouse_selection(sel);
                         if !txt.is_empty() {
                             self.copy_text_to_clipboard(txt, "Выделенный текст скопирован");
-                        } else if is_shift {
-                            self.copy_last_reply_to_clipboard();
+                            return true;
+                        }
+                        if is_shift {
+                            return false;
                         }
                         return true;
                     }

@@ -115,6 +115,94 @@ pub(super) fn extract_codex_file_diff(item: &Value) -> Option<String> {
     (!out.trim().is_empty()).then_some(out)
 }
 
+pub(super) struct ExtractedToolDetails {
+    pub(super) tool_name: Option<String>,
+    pub(super) command: Option<String>,
+    pub(super) files: Vec<String>,
+    pub(super) output: Option<String>,
+    pub(super) error: Option<String>,
+}
+
+pub(super) fn extract_codex_tool_details(item: &Value, failed: bool) -> ExtractedToolDetails {
+    let itype = item.get("type").and_then(Value::as_str).unwrap_or("");
+    let tool_name = match itype {
+        "commandExecution" => Some("command".to_string()),
+        "fileChange" => Some("edit".to_string()),
+        "webSearch" => Some("web_search".to_string()),
+        "mcpToolCall" => {
+            let server = item.get("server").and_then(Value::as_str).unwrap_or("");
+            let tool = item.get("tool").and_then(Value::as_str).unwrap_or("mcp");
+            Some(if server.is_empty() {
+                tool.to_string()
+            } else {
+                format!("{server}.{tool}")
+            })
+        }
+        _ => None,
+    };
+    let command = if itype == "commandExecution" {
+        item.get("command")
+            .and_then(Value::as_str)
+            .map(|s| truncate_chars(s.trim(), 240))
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    let files = if itype == "fileChange" {
+        item.get("changes")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|c| c.get("path").and_then(Value::as_str))
+                    .map(|p| {
+                        Path::new(p)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(p)
+                            .to_string()
+                    })
+                    .take(12)
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let output = item
+        .get("aggregatedOutput")
+        .or_else(|| item.get("output"))
+        .or_else(|| item.get("stdout"))
+        .or_else(|| item.get("result"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| truncate_chars(s, 1500));
+    let error = if failed {
+        item.pointer("/error/message")
+            .or_else(|| item.get("error"))
+            .or_else(|| item.get("stderr"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| truncate_chars(s, 400))
+            .or_else(|| {
+                item.get("exitCode")
+                    .and_then(Value::as_i64)
+                    .filter(|&c| c != 0)
+                    .map(|c| format!("exit code {c}"))
+            })
+    } else {
+        None
+    };
+    ExtractedToolDetails {
+        tool_name,
+        command,
+        files,
+        output,
+        error,
+    }
+}
+
 pub(super) fn thought_update(id: &str, text: &str) -> BackendEvent {
     let snippet = truncate_chars(text.trim(), 64);
     BackendEvent::ToolUpdate(ToolCallUpdate {
@@ -128,5 +216,10 @@ pub(super) fn thought_update(id: &str, text: &str) -> BackendEvent {
         },
         target: None,
         diff: None,
+        tool_name: None,
+        command: None,
+        files: Vec::new(),
+        output: None,
+        error: None,
     })
 }

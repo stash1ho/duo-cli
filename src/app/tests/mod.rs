@@ -8,6 +8,7 @@ mod persistence;
 #[cfg(unix)]
 mod process_lifecycle;
 mod states;
+mod timeline;
 mod ux_redesign;
 
 mod astra;

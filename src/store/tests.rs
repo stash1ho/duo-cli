@@ -312,6 +312,51 @@ broken
 }
 
 #[test]
+fn codex_rollout_parses_tools_and_merge_preserves_local_tool_groups() {
+    use crate::types::{ToolCategory, ToolStatus};
+    let raw = r#"{"timestamp":"2026-12-21T10:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"Проверь код"}]}}
+{"timestamp":"2026-12-21T10:00:01Z","type":"response_item","payload":{"type":"function_call","call_id":"fc1","name":"shell_command","arguments":"cargo test"}}
+{"timestamp":"2026-12-21T10:00:02Z","type":"response_item","payload":{"type":"function_call_output","call_id":"fc1","output":"exit code: 0\nok"}}
+{"timestamp":"2026-12-21T10:00:03Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Готово"}]}}"#;
+    let parsed = parse_codex_rollout_messages(raw);
+    assert_eq!(parsed.len(), 3);
+    assert!(matches!(parsed[0].role, MessageRole::User));
+    assert!(matches!(parsed[1].role, MessageRole::Tool(AgentKind::Gpt)));
+    assert_eq!(parsed[1].tool_category, Some(ToolCategory::Command));
+    assert_eq!(parsed[1].tool_status, Some(ToolStatus::Success));
+    assert!(parsed[1]
+        .tool_output
+        .as_deref()
+        .unwrap_or("")
+        .contains("ok"));
+    assert!(matches!(
+        parsed[2].role,
+        MessageRole::Assistant(AgentKind::Gpt)
+    ));
+
+    let mut local = DuoThread::new("/tmp".into());
+    local.codex_session_id = Some("cid-1".into());
+    local.messages = parsed.clone();
+    let newer_native = vec![
+        mk_msg(MessageRole::User, "Проверь код", 1_766_311_200),
+        mk_msg(
+            MessageRole::Assistant(AgentKind::Gpt),
+            "Готово",
+            1_766_311_203,
+        ),
+        mk_msg(MessageRole::User, "Ещё вопрос", 1_766_311_210),
+    ];
+    let changed =
+        crate::store::merge::merge_native_messages(&mut local, AgentKind::Gpt, newer_native, None);
+    assert!(changed);
+    assert!(local
+        .messages
+        .iter()
+        .any(|m| matches!(m.role, MessageRole::Tool(AgentKind::Gpt))));
+    assert_eq!(local.messages.last().unwrap().content, "Ещё вопрос");
+}
+
+#[test]
 fn save_thread_to_dir_concurrent_writes_leave_valid_json_and_no_tmp_files() {
     let dir = std::env::temp_dir().join(format!("duo-save-race-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();

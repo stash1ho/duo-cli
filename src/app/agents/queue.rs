@@ -72,40 +72,14 @@ impl App {
                             self.thread.title = truncate_chars(&prompt_text, 42);
                         }
                         self.thread.messages.push(ChatMessage {
-                            id: uuid::Uuid::new_v4().to_string(),
-                            timestamp: Utc::now(),
-                            role: MessageRole::User,
-                            content: prompt_text,
-                            model: None,
-                            tokens_per_sec: None,
-                            response_secs: None,
                             images: attached_images,
-                            tool_call_id: None,
-                            tool_status: None,
-                            tool_category: None,
-                            tool_target: None,
-                            tool_diff: None,
+                            ..ChatMessage::basic(MessageRole::User, prompt_text)
                         });
                         let model = match agent {
                             AgentKind::Gemini => self.config.agy_model.clone(),
                             AgentKind::Gpt => self.config.codex_model.clone(),
                         };
-                        self.thread.messages.push(ChatMessage {
-                            id: uuid::Uuid::new_v4().to_string(),
-                            timestamp: Utc::now(),
-                            role: MessageRole::Assistant(agent),
-                            content: String::new(),
-                            model: Some(model.clone()),
-                            tokens_per_sec: None,
-                            response_secs: None,
-                            images: Vec::new(),
-                            tool_call_id: None,
-                            tool_status: None,
-                            tool_category: None,
-                            tool_target: None,
-                            tool_diff: None,
-                        });
-                        self.agent.streaming_msg_idx = Some(self.thread.messages.len() - 1);
+                        self.begin_agent_turn(agent, model.clone());
                         let synced = self.thread.messages.len();
                         match agent {
                             AgentKind::Gemini => self.thread.last_synced_agy_idx = synced,

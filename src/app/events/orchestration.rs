@@ -3,7 +3,6 @@ use crate::config::TasksPanelBehavior;
 use crate::orchestrator::OrchEvent;
 use crate::platform::maybe_notify_user;
 use crate::types::{truncate_chars, ChatMessage, MessageRole};
-use chrono::Utc;
 
 impl App {
     pub(super) fn orch_event(&mut self, turn_id: u64, oev: OrchEvent) {
@@ -27,22 +26,7 @@ impl App {
                     },
                     String::new(),
                 ));
-                self.thread.messages.push(ChatMessage {
-                    id: uuid::Uuid::new_v4().to_string(),
-                    timestamp: Utc::now(),
-                    role: MessageRole::Assistant(active_agent),
-                    content: String::new(),
-                    model: Some(model.clone()),
-                    tokens_per_sec: None,
-                    response_secs: None,
-                    images: Vec::new(),
-                    tool_call_id: None,
-                    tool_status: None,
-                    tool_category: None,
-                    tool_target: None,
-                    tool_diff: None,
-                });
-                self.agent.streaming_msg_idx = Some(self.thread.messages.len() - 1);
+                self.begin_agent_turn(active_agent, model.clone());
                 self.agent.busy_label =
                     Some(format!("{}: {} ({model})...", phase, active_agent.label()));
                 self.reset_turn_timing();
@@ -78,8 +62,9 @@ impl App {
             OrchEvent::Finished => {
                 let turn_secs = self.agent.metrics.elapsed_secs_u64().unwrap_or(0);
                 self.agent.busy_label = None;
-                self.agent.streaming_msg_idx = None;
+                self.clear_active_turn_tracking();
                 self.agent.cancel_tx = None;
+                self.agent.active_agent = None;
                 self.clear_turn_timing();
                 let synced = self.thread.messages.len();
                 self.thread.last_synced_agy_idx = synced;
@@ -90,7 +75,8 @@ impl App {
                 if self.config.notify_on_long_turn_secs > 0
                     && turn_secs >= self.config.notify_on_long_turn_secs
                 {
-                    maybe_notify_user(&format!("Оркестратор завершил ({turn_secs}с)"));
+                    let dur = crate::format::format_duration_secs(turn_secs);
+                    maybe_notify_user(&format!("Оркестратор завершил ({dur})"));
                 }
                 self.spawn_quota_refresh();
                 self.spawn_agy_usage_fetch();
@@ -99,11 +85,13 @@ impl App {
                 self.needs_redraw = true;
             }
             OrchEvent::Aborted(reason) => {
+                self.mark_running_tools_cancelled();
                 let safe_reason = crate::sanitize::redact_diagnostic(&reason);
                 self.push_system_message(format!("Оркестрация остановлена: {safe_reason}"));
                 self.agent.busy_label = None;
-                self.agent.streaming_msg_idx = None;
+                self.clear_active_turn_tracking();
                 self.agent.cancel_tx = None;
+                self.agent.active_agent = None;
                 self.clear_turn_timing();
                 self.spawn_save_thread();
                 self.needs_redraw = true;

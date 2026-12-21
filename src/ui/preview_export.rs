@@ -166,6 +166,8 @@ pub fn buffer_to_svg(buf: &Buffer, theme: &Theme, title: &str) -> String {
                             | '█'
                             | '░'
                             | '▸'
+                            | '▾'
+                            | '⊘'
                             | '★'
                             | '✦'
                             | '◈'
@@ -232,6 +234,8 @@ pub fn buffer_to_svg(buf: &Buffer, theme: &Theme, title: &str) -> String {
                                     | '╰'
                                     | '╯'
                                     | '▸'
+                                    | '▾'
+                                    | '⊘'
                                     | '★'
                                     | '✦'
                                     | '◈'
@@ -529,6 +533,7 @@ fn scenarios(mut show: impl FnMut(&str, &UiView<'_>)) {
     let cp_default = CommandPaletteState::default();
     let comp_default = crate::complete::CompletionState::default();
 
+    let empty_tg = std::collections::HashMap::new();
     let mk = |thread, config, mode, compact_ui| UiView {
         confirmation: None,
         thread,
@@ -551,6 +556,10 @@ fn scenarios(mut show: impl FnMut(&str, &UiView<'_>)) {
         active_permission: None,
         active_question: None,
         show_tool_details: false,
+        expanded_tool_groups: &empty_tg,
+        tool_groups_ui_rev: 0,
+        focused_tool_group: None,
+        scroll_pin_group: None,
         tasks: &[],
         tasks_expanded: true,
         queued_preview: None,
@@ -827,4 +836,617 @@ fn scenarios(mut show: impl FnMut(&str, &UiView<'_>)) {
     let mut v = mk(&alerts, &compact_cfg, ChatMode::Gpt, true);
     v.notice = Some("Не удалось сохранить файл");
     show("29-error", &v);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn timeline_tool(
+    id: &str,
+    agent: AgentKind,
+    cat: ToolCategory,
+    status: ToolStatus,
+    summary: &str,
+    tool_name: &str,
+    command: Option<&str>,
+    files: &[&str],
+    output: Option<&str>,
+    error: Option<&str>,
+    diff: Option<&str>,
+) -> ChatMessage {
+    let mut m = ChatMessage::basic(MessageRole::Tool(agent), summary);
+    m.id = id.to_string();
+    m.tool_call_id = Some(id.to_string());
+    m.tool_category = Some(cat);
+    m.tool_status = Some(status);
+    m.tool_name = Some(tool_name.to_string());
+    m.tool_command = command.map(str::to_string);
+    m.tool_files = files.iter().map(|s| (*s).to_string()).collect();
+    m.tool_output = output.map(str::to_string);
+    m.tool_error = error.map(str::to_string);
+    m.tool_diff = diff.map(str::to_string);
+    m
+}
+
+fn synthetic_timeline_thread(response_secs: f32) -> DuoThread {
+    let mut t = DuoThread::new("/workspace/duo-cli".into());
+    t.id = "timeline-preview".into();
+    t.title = "Хронология инструментов и таймеры".into();
+    let u = ChatMessage::basic(
+        MessageRole::User,
+        "Найди причину сбоя в обработчике клавиатуры, исправь и прогони проверки.",
+    );
+    let mut a1 = ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gpt),
+        "Сначала изучу структуру обработчиков и найду место перехвата клавиш.",
+    );
+    a1.id = "tl-a1".into();
+    a1.model = Some("gpt-6.2-sol".into());
+    let g1 = vec![
+        timeline_tool(
+            "g1-1",
+            AgentKind::Gpt,
+            ToolCategory::Explore,
+            ToolStatus::Success,
+            "codex: read src/app/events/keyboard.rs",
+            "read_file",
+            None,
+            &["keyboard.rs"],
+            Some("Showing lines 1-354 of 354"),
+            None,
+            None,
+        ),
+        timeline_tool(
+            "g1-2",
+            AgentKind::Gpt,
+            ToolCategory::Explore,
+            ToolStatus::Success,
+            "codex: read src/app/events/editing.rs",
+            "read_file",
+            None,
+            &["editing.rs"],
+            None,
+            None,
+            None,
+        ),
+        timeline_tool(
+            "g1-3",
+            AgentKind::Gpt,
+            ToolCategory::Explore,
+            ToolStatus::Success,
+            "codex: grep ToolGroup src/",
+            "grep_search",
+            None,
+            &["src/"],
+            Some("4 matches found"),
+            None,
+            None,
+        ),
+    ];
+    let mut a2 = ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gpt),
+        "Нашёл проблему в `src/app/events/keyboard.rs`: проверка `Ctrl+Q` не нормализовала регистр при CapsLock. Вношу исправление.",
+    );
+    a2.id = "tl-a2".into();
+    a2.model = Some("gpt-6.2-sol".into());
+    let g2 = vec![
+        timeline_tool(
+            "g2-1",
+            AgentKind::Gpt,
+            ToolCategory::Edit,
+            ToolStatus::Success,
+            "codex: edit keyboard.rs",
+            "edit_file",
+            None,
+            &["src/app/events/keyboard.rs"],
+            Some("Updated 1 hunk"),
+            None,
+            Some("--- a/keyboard.rs\n+++ b/keyboard.rs\n@@ -14,2 +14,2 @@\n- && matches!(key.code, KeyCode::Char('q' | 'й'))\n+ && matches!(key.code, KeyCode::Char(c) if matches!(c.to_lowercase().next().unwrap_or(c), 'q' | 'й'))"),
+        ),
+        timeline_tool(
+            "g2-2",
+            AgentKind::Gpt,
+            ToolCategory::Command,
+            ToolStatus::Success,
+            "codex $ cargo fmt --all -- --check",
+            "command",
+            Some("cargo fmt --all -- --check"),
+            &[],
+            Some("exit 0"),
+            None,
+            None,
+        ),
+    ];
+    let mut a3 = ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gpt),
+        "Изменения внесены. Запускаю финальные проверки.",
+    );
+    a3.id = "tl-a3".into();
+    a3.model = Some("gpt-6.2-sol".into());
+    let g3 = vec![
+        timeline_tool(
+            "g3-1",
+            AgentKind::Gpt,
+            ToolCategory::Command,
+            ToolStatus::Success,
+            "codex $ cargo test --locked app::events",
+            "command",
+            Some("cargo test --locked app::events"),
+            &[],
+            Some("test result: ok. 18 passed; 0 failed"),
+            None,
+            None,
+        ),
+        timeline_tool(
+            "g3-2",
+            AgentKind::Gpt,
+            ToolCategory::Command,
+            ToolStatus::Success,
+            "codex $ cargo clippy --all-targets -- -D warnings",
+            "command",
+            Some("cargo clippy --all-targets -- -D warnings"),
+            &[],
+            Some("Finished `dev` profile"),
+            None,
+            None,
+        ),
+    ];
+    let mut a4 = ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gpt),
+        "Все проверки успешно пройдены. Обработка `Ctrl+Q` теперь работает и с активным CapsLock.",
+    );
+    a4.id = "tl-a4".into();
+    a4.model = Some("gpt-6.2-sol".into());
+    a4.response_secs = Some(response_secs);
+    a4.tokens_per_sec = Some(52.4);
+
+    let mut msgs = vec![u, a1];
+    msgs.extend(g1);
+    msgs.push(a2);
+    msgs.extend(g2);
+    msgs.push(a3);
+    msgs.extend(g3);
+    msgs.push(a4);
+    t.messages = msgs;
+    t
+}
+
+#[test]
+#[ignore]
+fn export_timeline_previews() {
+    let svg_dir = std::env::temp_dir().join("duo-timeline-preview-svg");
+    let png_dir = Path::new("docs/ux-preview-timeline");
+    fs::create_dir_all(&svg_dir).unwrap();
+    fs::create_dir_all(png_dir).unwrap();
+
+    let theme = Theme::default();
+    let cfg = synthetic_config();
+    let mut cfg_no_tps = cfg.clone();
+    cfg_no_tps.show_tokens_per_second = false;
+    let quota = synthetic_quota();
+    let recent = VecDeque::new();
+    let action_ctx = ActionContextSnapshot {
+        is_busy: false,
+        has_messages: true,
+        has_assistant_reply: true,
+        has_tasks: false,
+        has_attachments: false,
+        is_orch_mode: false,
+        is_scrolled_up: false,
+        bash_mode: false,
+        has_queued: false,
+    };
+    let input_empty = vec![String::new()];
+    let cl = ChatListState::default();
+    let mp = ModelPickerState::default();
+    let um = UsageModalState::default();
+    let tp = ThemePickerState::default();
+    let mut sm = SettingsModalState::default();
+    sm.open_with(&cfg);
+    sm.set_tab(SettingsTab::Interface);
+    sm.selected = 5;
+    let sm_default = SettingsModalState::default();
+    let dm = DiffModalState::default();
+    let km = KeysModalState::default();
+    let cp = CommandPaletteState::default();
+    let comp = crate::complete::CompletionState::default();
+    let empty_tg = std::collections::HashMap::new();
+
+    macro_rules! base_view {
+        ($thread:expr, $config:expr, $tg:expr) => {
+            UiView {
+                confirmation: None,
+                thread: $thread,
+                thread_rev: None,
+                mode: ChatMode::Gpt,
+                bash_mode: false,
+                orch_dir: OrchDirection::GeminiToGpt,
+                safety: SafetyMode::Safe,
+                config: $config,
+                theme: &theme,
+                quota: &quota,
+                input_lines: &input_empty,
+                cursor_row: 0,
+                cursor_col: 0,
+                busy_label: None,
+                busy_elapsed_secs: None,
+                live_tps: None,
+                spinner_tick: 3,
+                active_plan_confirm: None,
+                active_permission: None,
+                active_question: None,
+                show_tool_details: false,
+                expanded_tool_groups: $tg,
+                tool_groups_ui_rev: 0,
+                focused_tool_group: None,
+                scroll_pin_group: None,
+                tasks: &[],
+                tasks_expanded: false,
+                queued_preview: None,
+                scroll_anchor_top: None,
+                chat_list: &cl,
+                model_picker: &mp,
+                usage_modal: &um,
+                theme_picker: &tp,
+                settings_modal: &sm_default,
+                diff_modal: &dm,
+                keys_modal: &km,
+                command_palette: &cp,
+                recent_actions: &recent,
+                action_ctx,
+                compact_ui: false,
+                search: None,
+                project_config_active: true,
+                completion: &comp,
+                pending_images: &[],
+                mouse_pos: None,
+                hovered_link: None,
+                feed_selection: None,
+                input_mouse_selection: None,
+                input_key_selection: None,
+                notice: None,
+            }
+        };
+    }
+
+    let t_base = synthetic_timeline_thread(14.6);
+
+    // 01: collapsed
+    render_and_save(
+        "01-timeline-collapsed",
+        140,
+        42,
+        &base_view!(&t_base, &cfg, &empty_tg),
+        &svg_dir,
+        png_dir,
+    );
+
+    // 02: second group expanded with edit diff + command + output
+    let mut tg_exp = std::collections::HashMap::new();
+    tg_exp.insert("g2-1".to_string(), true);
+    render_and_save(
+        "02-timeline-expanded",
+        140,
+        42,
+        &base_view!(&t_base, &cfg, &tg_exp),
+        &svg_dir,
+        png_dir,
+    );
+
+    // 03: multiple groups with focus highlight on g2-1
+    let mut v03 = base_view!(&t_base, &cfg, &empty_tg);
+    v03.focused_tool_group = Some("g2-1");
+    render_and_save(
+        "03-timeline-multiple-groups",
+        140,
+        42,
+        &v03,
+        &svg_dir,
+        png_dir,
+    );
+
+    // 04: running active group
+    let mut t_run = DuoThread::new("/workspace/duo-cli".into());
+    t_run.id = "tl-run".into();
+    t_run.title = "Активный прогон тестов".into();
+    t_run.messages.push(ChatMessage::basic(
+        MessageRole::User,
+        "Проверь сборку и все тесты.",
+    ));
+    let mut ra1 = ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gpt),
+        "Начинаю диагностику и прогон тестов.",
+    );
+    ra1.model = Some("gpt-6.2-sol".into());
+    t_run.messages.push(ra1);
+    for i in 1..=11 {
+        t_run.messages.push(timeline_tool(
+            &format!("run-{i}"),
+            AgentKind::Gpt,
+            ToolCategory::Explore,
+            ToolStatus::Success,
+            &format!("codex: read file_{i}.rs"),
+            "read_file",
+            None,
+            &[],
+            None,
+            None,
+            None,
+        ));
+    }
+    t_run.messages.push(timeline_tool(
+        "run-12",
+        AgentKind::Gpt,
+        ToolCategory::Command,
+        ToolStatus::Running,
+        "codex $ cargo test",
+        "command",
+        Some("cargo test"),
+        &[],
+        None,
+        None,
+        None,
+    ));
+    let mut v04 = base_view!(&t_run, &cfg, &empty_tg);
+    v04.busy_label = Some("GPT (gpt-6.2-sol) выполняет проверки...");
+    v04.busy_elapsed_secs = Some(65);
+    v04.live_tps = Some(48.3);
+    render_and_save("04-timeline-running", 140, 42, &v04, &svg_dir, png_dir);
+
+    // 05: errors and cancelled status (collapsed + expanded group)
+    let mut t_err = DuoThread::new("/workspace/duo-cli".into());
+    t_err.id = "tl-err".into();
+    t_err.title = "Ошибки и отмена".into();
+    t_err.messages.push(ChatMessage::basic(
+        MessageRole::User,
+        "Примени патч и запусти тесты.",
+    ));
+    t_err.messages.push(ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gpt),
+        "Запускаю шаги проверки — один завершился ошибкой, один был отменён:",
+    ));
+    t_err.messages.push(timeline_tool(
+        "err-1",
+        AgentKind::Gpt,
+        ToolCategory::Command,
+        ToolStatus::Success,
+        "codex $ cargo fmt --check",
+        "command",
+        Some("cargo fmt --check"),
+        &[],
+        Some("exit 0"),
+        None,
+        None,
+    ));
+    t_err.messages.push(timeline_tool(
+        "err-2",
+        AgentKind::Gpt,
+        ToolCategory::Command,
+        ToolStatus::Error,
+        "codex $ cargo test store::",
+        "command",
+        Some("cargo test store::"),
+        &[],
+        None,
+        Some("test store::corrupt_meta failed: assertion failed"),
+        None,
+    ));
+    t_err.messages.push(timeline_tool(
+        "err-3",
+        AgentKind::Gpt,
+        ToolCategory::Command,
+        ToolStatus::Cancelled,
+        "codex $ cargo build --release",
+        "command",
+        Some("cargo build --release"),
+        &[],
+        None,
+        None,
+        None,
+    ));
+    let mut err_exp = std::collections::HashMap::new();
+    err_exp.insert("err-1".to_string(), true);
+    render_and_save(
+        "05-timeline-errors",
+        140,
+        42,
+        &base_view!(&t_err, &cfg, &err_exp),
+        &svg_dir,
+        png_dir,
+    );
+
+    // 06: orchestration with chronological tool groups
+    let mut t_orch = DuoThread::new("/workspace/duo-cli".into());
+    t_orch.id = "tl-orch".into();
+    t_orch.title = "Оркестрация с инструментами".into();
+    t_orch.messages.push(ChatMessage::basic(
+        MessageRole::User,
+        "Отрефактори парсер конфигурации и проверь тесты.",
+    ));
+    t_orch.messages.push(ChatMessage::basic(
+        MessageRole::OrchStep {
+            from: AgentKind::Gemini,
+            to: AgentKind::Gpt,
+            phase: "Планирование".into(),
+        },
+        "",
+    ));
+    let mut oa1 = ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gemini),
+        "Собираю карту модулей конфигурации перед постановкой задачи.",
+    );
+    oa1.model = Some("gemini-4-neon-high".into());
+    t_orch.messages.push(oa1);
+    t_orch.messages.push(timeline_tool(
+        "og1-1",
+        AgentKind::Gemini,
+        ToolCategory::Explore,
+        ToolStatus::Success,
+        "agy: read src/config/mod.rs",
+        "read_file",
+        None,
+        &["mod.rs"],
+        None,
+        None,
+        None,
+    ));
+    t_orch.messages.push(timeline_tool(
+        "og1-2",
+        AgentKind::Gemini,
+        ToolCategory::Explore,
+        ToolStatus::Success,
+        "agy: read src/config/options.rs",
+        "read_file",
+        None,
+        &["options.rs"],
+        None,
+        None,
+        None,
+    ));
+    let mut oa2 = ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gemini),
+        "План готов: выделить валидацию в отдельный helper и обновить тесты.",
+    );
+    oa2.model = Some("gemini-4-neon-high".into());
+    oa2.response_secs = Some(9.2);
+    oa2.tokens_per_sec = Some(61.0);
+    t_orch.messages.push(oa2);
+    t_orch.messages.push(ChatMessage::basic(
+        MessageRole::OrchStep {
+            from: AgentKind::Gemini,
+            to: AgentKind::Gpt,
+            phase: "Выполнение".into(),
+        },
+        "",
+    ));
+    let mut og2_a = ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gpt),
+        "Выношу проверки и прогоняю профильные тесты.",
+    );
+    og2_a.model = Some("gpt-6.2-sol".into());
+    t_orch.messages.push(og2_a);
+    t_orch.messages.push(timeline_tool(
+        "og2-1",
+        AgentKind::Gpt,
+        ToolCategory::Edit,
+        ToolStatus::Success,
+        "codex: edit src/config/mod.rs",
+        "edit_file",
+        None,
+        &["mod.rs"],
+        None,
+        None,
+        None,
+    ));
+    t_orch.messages.push(timeline_tool(
+        "og2-2",
+        AgentKind::Gpt,
+        ToolCategory::Command,
+        ToolStatus::Success,
+        "codex $ cargo test config::",
+        "command",
+        Some("cargo test config::"),
+        &[],
+        Some("ok"),
+        None,
+        None,
+    ));
+    let mut og2_f = ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gpt),
+        "Рефакторинг завершён, все тесты `config::` прошли.",
+    );
+    og2_f.model = Some("gpt-6.2-sol".into());
+    og2_f.response_secs = Some(183.0);
+    og2_f.tokens_per_sec = Some(49.5);
+    t_orch.messages.push(og2_f);
+    let mut v06 = base_view!(&t_orch, &cfg, &empty_tg);
+    v06.mode = ChatMode::Orch;
+    render_and_save(
+        "06-timeline-orchestration",
+        140,
+        42,
+        &v06,
+        &svg_dir,
+        png_dir,
+    );
+
+    // 07: 129 tool calls collapsed cleanly into 1 line
+    let mut t_129 = DuoThread::new("/workspace/duo-cli".into());
+    t_129.id = "tl-129".into();
+    t_129.title = "129 вызовов инструментов".into();
+    t_129.messages.push(ChatMessage::basic(
+        MessageRole::User,
+        "Проведи аудит всех файлов.",
+    ));
+    t_129.messages.push(ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gpt),
+        "Запускаю пакетный анализ модулей.",
+    ));
+    for i in 0..129 {
+        t_129.messages.push(timeline_tool(
+            &format!("t129-{i}"),
+            AgentKind::Gpt,
+            ToolCategory::Explore,
+            ToolStatus::Success,
+            &format!("codex: read mod_{i}.rs"),
+            "read_file",
+            None,
+            &[],
+            None,
+            None,
+            None,
+        ));
+    }
+    let mut f129 = ChatMessage::basic(
+        MessageRole::Assistant(AgentKind::Gpt),
+        "Аудит завершён: проверены 129 модулей, критичных ошибок нет.",
+    );
+    f129.model = Some("gpt-6.2-sol".into());
+    f129.response_secs = Some(1027.0);
+    f129.tokens_per_sec = Some(44.2);
+    t_129.messages.push(f129);
+    render_and_save(
+        "07-timeline-129-tools",
+        140,
+        42,
+        &base_view!(&t_129, &cfg, &empty_tg),
+        &svg_dir,
+        png_dir,
+    );
+
+    // 08: minutes timer
+    let t_min = synthetic_timeline_thread(183.0);
+    let mut v08 = base_view!(&t_min, &cfg, &empty_tg);
+    v08.busy_label = Some("GPT (gpt-6.2-sol) проверяет интеграцию...");
+    v08.busy_elapsed_secs = Some(1027);
+    v08.live_tps = Some(41.2);
+    render_and_save("08-timer-minutes", 140, 42, &v08, &svg_dir, png_dir);
+
+    // 09: hours timer
+    let t_hr = synthetic_timeline_thread(3665.0);
+    let mut v09 = base_view!(&t_hr, &cfg, &empty_tg);
+    v09.busy_label = Some("GPT (gpt-6.2-sol) выполняет длительную миграцию...");
+    v09.busy_elapsed_secs = Some(8142);
+    v09.live_tps = Some(38.9);
+    render_and_save("09-timer-hours", 140, 42, &v09, &svg_dir, png_dir);
+
+    // 10: TPS disabled (no tok/s, no stray separator)
+    let mut v10 = base_view!(&t_min, &cfg_no_tps, &empty_tg);
+    v10.busy_label = Some("GPT (gpt-6.2-sol) готовит отчёт...");
+    v10.busy_elapsed_secs = Some(65);
+    v10.live_tps = Some(51.7);
+    render_and_save("10-tps-disabled", 140, 42, &v10, &svg_dir, png_dir);
+
+    // 11: Settings -> Interface with TPS toggle highlighted
+    let mut v11 = base_view!(&t_base, &cfg, &empty_tg);
+    v11.settings_modal = &sm;
+    render_and_save("11-tps-settings", 140, 42, &v11, &svg_dir, png_dir);
+
+    // 12: compact 80x24
+    render_and_save(
+        "12-timeline-80x24",
+        80,
+        24,
+        &base_view!(&t_base, &cfg, &empty_tg),
+        &svg_dir,
+        png_dir,
+    );
 }

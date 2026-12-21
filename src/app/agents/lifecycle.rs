@@ -140,7 +140,44 @@ impl App {
         self.agent.metrics.clear();
     }
 
+    pub(in crate::app) fn begin_agent_turn(
+        &mut self,
+        agent: crate::types::AgentKind,
+        model: String,
+    ) {
+        self.agent.streaming_msg_idx = None;
+        self.agent.streaming_item_id = None;
+        self.agent.streamed_turn_text.clear();
+        self.agent.active_turn_uid = Some(uuid::Uuid::new_v4().to_string());
+        self.agent.active_turn_start_idx = Some(self.thread.messages.len());
+        self.agent.active_turn_model = Some(model);
+        self.agent.active_turn_agent = Some(agent);
+        self.agent.active_agent = Some(agent);
+    }
+
+    pub(in crate::app) fn clear_active_turn_tracking(&mut self) {
+        self.agent.streaming_msg_idx = None;
+        self.agent.streaming_item_id = None;
+        self.agent.streamed_turn_text.clear();
+        self.agent.active_turn_uid = None;
+        self.agent.active_turn_start_idx = None;
+        self.agent.active_turn_model = None;
+        self.agent.active_turn_agent = None;
+    }
+
+    pub(in crate::app) fn mark_running_tools_cancelled(&mut self) {
+        let start = self.agent.active_turn_start_idx.unwrap_or(0);
+        for msg in self.thread.messages.iter_mut().skip(start) {
+            if matches!(msg.role, crate::types::MessageRole::Tool(_))
+                && msg.tool_status == Some(crate::types::ToolStatus::Running)
+            {
+                msg.tool_status = Some(crate::types::ToolStatus::Cancelled);
+            }
+        }
+    }
+
     pub(in crate::app) fn cancel_active(&mut self) {
+        self.mark_running_tools_cancelled();
         self.agent.next_turn_id();
         self.agent.steer_tx = None;
         self.agent.active_agent = None;
@@ -150,7 +187,7 @@ impl App {
         self.agent.move_active_to_draining();
         self.modals.cancel_overlays();
         self.agent.busy_label = None;
-        self.agent.streaming_msg_idx = None;
+        self.clear_active_turn_tracking();
         self.clear_turn_timing();
     }
 }

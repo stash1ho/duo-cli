@@ -224,6 +224,8 @@ fn viewport_state_hover_pointer_and_hit_rects() {
             x_start: 1,
             x_end: 3,
         }],
+        Vec::new(),
+        std::sync::Arc::from([]),
         Rect::new(1, 0, 40, 15),
         Vec::new(),
         Rect::new(1, 16, 40, 3),

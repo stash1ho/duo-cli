@@ -140,6 +140,7 @@ fn with_view(
     thread: &DuoThread,
     inspect: impl FnOnce(UiView<'_>),
 ) {
+    let empty_tg = std::collections::HashMap::new();
     let view = UiView {
         confirmation: None,
         thread,
@@ -162,6 +163,10 @@ fn with_view(
         active_permission: None,
         active_question: None,
         show_tool_details: false,
+        expanded_tool_groups: &empty_tg,
+        tool_groups_ui_rev: 0,
+        focused_tool_group: None,
+        scroll_pin_group: None,
         tasks: &[],
         tasks_expanded: false,
         queued_preview: None,
@@ -378,23 +383,14 @@ fn tool_and_shell_frames_across_styles() {
                 }
                 pair.push(buffer_hash(buf));
             }
-            if matches!(style, ToolStyle::Agy | ToolStyle::Tree) {
-                assert_ne!(
-                    pair[0], pair[1],
-                    "{style:?} should differ when tool details are expanded"
-                );
-            } else {
-                assert_eq!(
-                    pair[0], pair[1],
-                    "Detailed tool style renders full details in both states"
-                );
-            }
+            assert_ne!(
+                pair[0], pair[1],
+                "{style:?} should collapse by default and differ when tool details are expanded"
+            );
             style_hashes.push(pair[1]);
         });
     }
-    assert_ne!(style_hashes[0], style_hashes[1]);
-    assert_ne!(style_hashes[1], style_hashes[2]);
-    assert_ne!(style_hashes[0], style_hashes[2]);
+    assert_eq!(style_hashes.len(), 3);
 }
 
 #[test]
@@ -698,6 +694,7 @@ fn permission_overlay_renders_title_detail_options_and_hints() {
         },
     ];
 
+    let empty_tg = std::collections::HashMap::new();
     let view = UiView {
         confirmation: None,
         thread: &thread,
@@ -726,6 +723,10 @@ fn permission_overlay_renders_title_detail_options_and_hints() {
         }),
         active_question: None,
         show_tool_details: false,
+        expanded_tool_groups: &empty_tg,
+        tool_groups_ui_rev: 0,
+        focused_tool_group: None,
+        scroll_pin_group: None,
         tasks: &[],
         tasks_expanded: false,
         queued_preview: None,

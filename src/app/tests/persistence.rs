@@ -61,8 +61,10 @@ async fn deleting_active_chat_does_not_resurrect_on_shutdown() {
 
     app.modals.chat_list.open = true;
     app.modals.chat_list.items = vec![entry_for_duo(&active)];
-    app.modals.chat_list.confirm_delete = true;
-    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.handle_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+    // Safe default focus is on Cancel; confirm explicitly with 'y'.
+    assert!(app.modals.confirmation.is_some());
+    app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
 
     assert_ne!(app.thread.id, "active-id");
     assert!(app.thread.messages.is_empty());

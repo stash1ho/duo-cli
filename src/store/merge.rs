@@ -42,7 +42,7 @@ pub(super) fn merge_native_messages(
     let has_mixed_roles = thread.messages.iter().any(|m| {
         matches!(
             m.role,
-            MessageRole::Bash { .. } | MessageRole::OrchStep { .. }
+            MessageRole::Bash { .. } | MessageRole::OrchStep { .. } | MessageRole::Tool(_)
         ) || matches!(m.role, MessageRole::Assistant(a) if a != agent)
     });
     let is_single_native = !other_sid && !has_mixed_roles;

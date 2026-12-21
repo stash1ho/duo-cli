@@ -22,6 +22,8 @@ pub fn default_bindings(id: ActionId, profile: KeymapProfile) -> &'static [&'sta
         },
         ActionId::ToggleTasks => &["Ctrl+G"],
         ActionId::ToggleTools => &["Ctrl+T"],
+        ActionId::PrevToolGroup => &["Alt+["],
+        ActionId::NextToolGroup => &["Alt+]"],
         ActionId::PasteClipboard => &["Ctrl+V"],
         ActionId::CopyLastReply => &["Ctrl+Y", "Ctrl+Shift+C"],
         ActionId::ClearAttachments => &["Ctrl+X"],

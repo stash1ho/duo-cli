@@ -72,41 +72,10 @@ impl App {
             return;
         }
         if self.modals.chat_list.confirm_delete {
-            match key.code {
-                KeyCode::Esc | KeyCode::Char('n' | 'N' | 'н' | 'Н') if is_press => {
-                    self.modals.chat_list.confirm_delete = false;
-                }
-                KeyCode::Enter | KeyCode::Char('y' | 'Y' | 'д' | 'Д') if is_press => {
-                    self.modals.chat_list.confirm_delete = false;
-                    if let Some(entry) = self.modals.chat_list.current_selection() {
-                        let key = chat_entry_key(&entry);
-                        let old_title = entry.title.clone();
-                        let was_active =
-                            entry.duo_thread_id.as_deref() == Some(self.thread.id.as_str());
-                        let del_res = self.history.delete_chat(
-                            key.clone(),
-                            entry.duo_thread_id.clone(),
-                            entry.agy_id.clone(),
-                            entry.codex_id.clone(),
-                        );
-                        self.modals
-                            .chat_list
-                            .items
-                            .retain(|it| chat_entry_key(it) != key);
-                        self.modals.chat_list.reindex();
-                        let max_idx = self.modals.chat_list.filtered().len().saturating_sub(1);
-                        self.modals.chat_list.selected =
-                            self.modals.chat_list.selected.min(max_idx);
-                        if was_active {
-                            self.reset_to_new_chat(false);
-                        }
-                        match del_res {
-                            Ok(()) => self.set_notice(format!("Чат удалён: {old_title}")),
-                            Err(e) => self.set_notice(format!("Ошибка сохранения: {e}")),
-                        }
-                    }
-                }
-                _ => {}
+            self.modals.chat_list.confirm_delete = false;
+            if let Some(entry) = self.modals.chat_list.current_selection() {
+                self.modals.chat_list.pending_delete = Some(entry);
+                self.modals.confirmation = Some(crate::ui::Confirmation::delete_chat());
             }
             return;
         }
@@ -171,8 +140,9 @@ impl App {
                     return;
                 }
                 if key.modifiers.contains(KeyModifiers::CONTROL) && matches!(lc, 'd' | 'в') {
-                    if self.modals.chat_list.current_selection().is_some() {
-                        self.modals.chat_list.confirm_delete = true;
+                    if let Some(entry) = self.modals.chat_list.current_selection() {
+                        self.modals.chat_list.pending_delete = Some(entry);
+                        self.modals.confirmation = Some(crate::ui::Confirmation::delete_chat());
                     }
                     return;
                 }
@@ -187,8 +157,9 @@ impl App {
                 self.modals.chat_list.confirm_delete = false;
             }
             KeyCode::Delete if is_press => {
-                if self.modals.chat_list.current_selection().is_some() {
-                    self.modals.chat_list.confirm_delete = true;
+                if let Some(entry) = self.modals.chat_list.current_selection() {
+                    self.modals.chat_list.pending_delete = Some(entry);
+                    self.modals.confirmation = Some(crate::ui::Confirmation::delete_chat());
                 }
             }
             KeyCode::F(3) if is_press && self.modals.chat_list.current_selection().is_some() => {
@@ -234,6 +205,7 @@ impl App {
         self.modals.chat_list.renaming = false;
         self.modals.chat_list.rename_buf.clear();
         self.modals.chat_list.confirm_delete = false;
+        self.modals.chat_list.pending_delete = None;
         self.modals.chat_list.current_workspace = self.thread.workspace.clone();
         self.modals.chat_list.scope = self.config.default_chat_scope;
         self.modals.chat_list.kind_filter = self.config.default_chat_filter;

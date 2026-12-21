@@ -131,6 +131,9 @@ impl App {
                     custom_keybinds: custom,
                     ..AppConfig::default()
                 };
+                self.modals
+                    .settings_modal
+                    .refresh_binaries(&self.base_config);
                 self.reload_project_config(false);
                 self.set_notice("Настройки сброшены к значениям по умолчанию");
             }

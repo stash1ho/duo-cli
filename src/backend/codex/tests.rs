@@ -180,7 +180,8 @@ fn test_codex_app_server_streaming_and_rate_limits() {
         "item/agentMessage/delta",
         &json!({ "itemId": "m1", "delta": "мир!" }),
     );
-    assert!(matches!(&e2[0], BackendEvent::TextDelta(s) if s == "Привет, "));
+    assert!(matches!(&e2[0], BackendEvent::TextItemBoundary(id) if id == "m1"));
+    assert!(matches!(&e2[1], BackendEvent::TextDelta(s) if s == "Привет, "));
     assert!(matches!(&e3[0], BackendEvent::TextDelta(s) if s == "мир!"));
 
     // Completed item matching accumulated deltas must not duplicate text.
@@ -246,4 +247,39 @@ fn user_input_question_response_uses_exact_answers_shape() {
         response,
         json!({"answers": {"theme_q": {"answers": ["Dark"]}}})
     );
+}
+
+#[test]
+fn codex_finish_allows_tools_without_final_text_and_maps_cancelled() {
+    let mut st = CodexAppState::default();
+    st.process_notification(
+        "item/started",
+        &json!({
+            "item": {
+                "id": "cmd-c",
+                "type": "commandExecution",
+                "command": "cargo check"
+            }
+        }),
+    );
+    let comp = st.process_notification(
+        "item/completed",
+        &json!({
+            "item": {
+                "id": "cmd-c",
+                "type": "commandExecution",
+                "command": "cargo check",
+                "status": "cancelled"
+            }
+        }),
+    );
+    assert!(matches!(
+        &comp[0],
+        BackendEvent::ToolUpdate(u)
+            if u.call_id == "cmd-c" && u.status == crate::types::ToolStatus::Cancelled
+    ));
+    assert!(matches!(
+        st.finish(&json!({ "turn": { "status": "completed" } })),
+        BackendEvent::Done { final_text } if final_text.is_empty()
+    ));
 }

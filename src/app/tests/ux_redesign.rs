@@ -55,6 +55,10 @@ fn make_ui_view(app: &crate::app::state::App) -> UiView<'_> {
         active_permission: None,
         active_question: None,
         show_tool_details: app.show_tool_details,
+        expanded_tool_groups: &app.expanded_tool_groups,
+        tool_groups_ui_rev: app.tool_groups_ui_rev,
+        focused_tool_group: app.focused_tool_group.as_deref(),
+        scroll_pin_group: None,
         tasks: &app.tasks,
         tasks_expanded: app.tasks_expanded,
         queued_preview: None,
@@ -171,16 +175,23 @@ fn ru_layout_consistency_across_chat_list_permissions_plan_confirm() {
         workspaces: vec!["/tmp".to_string()],
         pinned: false,
     }];
-    app.modals.chat_list.confirm_delete = true;
+    app.handle_key(key(KeyCode::Delete));
+    assert!(matches!(
+        app.modals.confirmation.map(|c| (c.action, c.accept)),
+        Some((crate::ui::Destructive::DeleteChat, false))
+    ));
 
     app.handle_key(key(KeyCode::Char('н')));
-    assert!(!app.modals.chat_list.confirm_delete);
+    assert!(app.modals.confirmation.is_none());
     assert_eq!(app.modals.chat_list.items.len(), 1);
 
     app.handle_key(key(KeyCode::Delete));
-    assert!(app.modals.chat_list.confirm_delete);
+    assert!(matches!(
+        app.modals.confirmation.map(|c| c.action),
+        Some(crate::ui::Destructive::DeleteChat)
+    ));
     app.handle_key(key(KeyCode::Char('д')));
-    assert!(!app.modals.chat_list.confirm_delete);
+    assert!(app.modals.confirmation.is_none());
     assert!(app.modals.chat_list.items.is_empty());
 
     app.handle_key(key(KeyCode::Esc));

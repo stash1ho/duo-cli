@@ -8,10 +8,8 @@ impl App {
     pub(in crate::app) fn set_display_mode(&mut self, mode: DisplayMode) {
         self.base_config.set_display_mode(mode);
         self.config.set_display_mode(mode);
-        match self.base_config.save() {
-            Ok(()) => self.set_notice(format!("Интерфейс · {}", mode.label())),
-            Err(e) => self.set_notice(format!("Ошибка сохранения режима: {e}")),
-        }
+        self.set_notice(format!("Интерфейс · {}", mode.label()));
+        self.spawn_save_config_with_error("Ошибка сохранения режима");
     }
     pub(in crate::app) fn set_mode(&mut self, mode: ChatMode) {
         self.mode = mode;
@@ -31,6 +29,40 @@ impl App {
         }
     }
 
+    pub(in crate::app) fn spawn_save_config_with_error(&mut self, err_prefix: &'static str) {
+        let cfg = self.base_config.clone();
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let tx = self.tx.clone();
+            rt.spawn(async move {
+                match tokio::task::spawn_blocking(move || cfg.save()).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => {
+                        let _ = tx.send(crate::app::state::AppEvent::SaveError(format!(
+                            "{err_prefix}: {e}"
+                        )));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(crate::app::state::AppEvent::SaveError(format!(
+                            "{err_prefix}: {e}"
+                        )));
+                    }
+                }
+            });
+        } else if let Err(e) = cfg.save() {
+            self.set_notice(format!("{err_prefix}: {e}"));
+        }
+    }
+
+    pub(in crate::app) fn request_clear_chat(&mut self) -> bool {
+        let snap = self.action_context_snapshot();
+        if let Some(reason) = action_availability(ActionId::ClearChat, &snap).disabled_reason() {
+            self.set_notice(format!("Недоступно: {reason}"));
+            return false;
+        }
+        self.modals.confirmation = Some(crate::ui::Confirmation::clear());
+        true
+    }
+
     pub(in crate::app) fn toggle_compact_ui(&mut self) {
         self.set_display_mode(self.base_config.display_mode().next());
     }
@@ -48,7 +80,9 @@ impl App {
             ActionId::OpenSearch => self.open_search(None),
             ActionId::ScrollToBottom => self.scroll_to_bottom(),
             ActionId::NewChat => self.new_chat(),
-            ActionId::ClearChat => self.handle_slash_command("/clear"),
+            ActionId::ClearChat => {
+                self.request_clear_chat();
+            }
             ActionId::ForkChat => self.handle_slash_command("/fork"),
             ActionId::ExportChat => match save_thread_export(&self.thread, None) {
                 Ok(path) => {
@@ -114,12 +148,13 @@ impl App {
                 });
             }
             ActionId::ToggleTools => {
-                self.show_tool_details = !self.show_tool_details;
-                self.set_notice(if self.show_tool_details {
-                    "Показаны все шаги инструментов"
-                } else {
-                    "Шаги инструментов свёрнуты"
-                });
+                self.toggle_all_tool_groups();
+            }
+            ActionId::PrevToolGroup => {
+                self.focus_tool_group_step(false);
+            }
+            ActionId::NextToolGroup => {
+                self.focus_tool_group_step(true);
             }
             ActionId::OpenUsage => {
                 self.spawn_quota_refresh();
@@ -146,5 +181,106 @@ impl App {
             return false;
         };
         self.execute_action(id)
+    }
+
+    pub(in crate::app) fn toggle_all_tool_groups(&mut self) {
+        self.show_tool_details = !self.show_tool_details;
+        self.expanded_tool_groups.clear();
+        self.tool_groups_ui_rev = self.tool_groups_ui_rev.wrapping_add(1);
+        self.set_notice(if self.show_tool_details {
+            "Показаны все шаги инструментов"
+        } else {
+            "Шаги инструментов свёрнуты"
+        });
+    }
+
+    pub(in crate::app) fn toggle_tool_group(&mut self, group_id: &str, pin_rel_y: Option<usize>) {
+        let next = !self
+            .expanded_tool_groups
+            .get(group_id)
+            .copied()
+            .unwrap_or(self.show_tool_details);
+        let rel_y = pin_rel_y.or_else(|| {
+            let feed_y = self.viewport.feed_rect.y;
+            self.viewport
+                .tool_groups
+                .iter()
+                .find(|g| g.group_id == group_id)
+                .map(|g| g.y.saturating_sub(feed_y) as usize)
+        });
+        if let Some(rel) = rel_y {
+            self.scroll.pin_tool_group = Some((group_id.to_string(), rel));
+        }
+        self.expanded_tool_groups.insert(group_id.to_string(), next);
+        self.tool_groups_ui_rev = self.tool_groups_ui_rev.wrapping_add(1);
+        self.needs_redraw = true;
+    }
+
+    pub(in crate::app) fn clear_tool_group_ui_state(&mut self) {
+        self.expanded_tool_groups.clear();
+        self.focused_tool_group = None;
+        self.scroll.pin_tool_group = None;
+        self.tool_groups_ui_rev = self.tool_groups_ui_rev.wrapping_add(1);
+    }
+
+    pub(in crate::app) fn tool_group_ids_in_order(&self) -> Vec<(String, Option<usize>)> {
+        if !self.viewport.all_tool_group_lines.is_empty() {
+            return self
+                .viewport
+                .all_tool_group_lines
+                .iter()
+                .map(|(gid, line)| (gid.clone(), Some(*line)))
+                .collect();
+        }
+        let msgs = &self.thread.messages;
+        let mut out = Vec::new();
+        let mut i = 0usize;
+        while i < msgs.len() {
+            if matches!(msgs[i].role, crate::types::MessageRole::Tool(_)) {
+                let start = i;
+                while i < msgs.len() && matches!(msgs[i].role, crate::types::MessageRole::Tool(_)) {
+                    i += 1;
+                }
+                let has_real = msgs[start..i]
+                    .iter()
+                    .any(|m| m.tool_category != Some(crate::types::ToolCategory::Thought));
+                if has_real {
+                    out.push((msgs[start].id.clone(), None));
+                }
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
+    pub(in crate::app) fn focus_tool_group_step(&mut self, forward: bool) {
+        let groups = self.tool_group_ids_in_order();
+        if groups.is_empty() {
+            self.set_notice("В этом чате нет групп инструментов");
+            return;
+        }
+        let next_idx = match self
+            .focused_tool_group
+            .as_deref()
+            .and_then(|cur| groups.iter().position(|(gid, _)| gid == cur))
+        {
+            Some(i) if forward => (i + 1) % groups.len(),
+            Some(i) => (i + groups.len() - 1) % groups.len(),
+            None if forward => 0,
+            None => groups.len() - 1,
+        };
+        let (gid, maybe_line) = groups[next_idx].clone();
+        self.focused_tool_group = Some(gid.clone());
+        self.tool_groups_ui_rev = self.tool_groups_ui_rev.wrapping_add(1);
+        if let Some(abs_line) = maybe_line {
+            let visible_h = self.viewport.feed_rect.height.max(1) as usize;
+            let top = self.scroll.anchor_top.unwrap_or(self.scroll.max);
+            if abs_line < top || abs_line >= top.saturating_add(visible_h) {
+                let target_rel = visible_h / 3;
+                self.scroll.pin_tool_group = Some((gid, target_rel));
+            }
+        }
+        self.needs_redraw = true;
     }
 }

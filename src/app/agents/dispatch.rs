@@ -137,19 +137,8 @@ impl App {
         }
 
         self.thread.messages.push(ChatMessage {
-            id: uuid::Uuid::new_v4().to_string(),
-            timestamp: Utc::now(),
-            role: MessageRole::User,
-            content: prompt_text.clone(),
-            model: None,
-            tokens_per_sec: None,
-            response_secs: None,
             images: attached_images.clone(),
-            tool_call_id: None,
-            tool_status: None,
-            tool_category: None,
-            tool_target: None,
-            tool_diff: None,
+            ..ChatMessage::basic(MessageRole::User, prompt_text.clone())
         });
         self.thread.updated_at = Utc::now();
         self.scroll_to_bottom();
@@ -192,28 +181,13 @@ impl App {
             ),
         };
 
-        self.thread.messages.push(ChatMessage {
-            id: uuid::Uuid::new_v4().to_string(),
-            timestamp: Utc::now(),
-            role: MessageRole::Assistant(agent),
-            content: String::new(),
-            model: Some(model.clone()),
-            tokens_per_sec: None,
-            response_secs: None,
-            images: Vec::new(),
-            tool_call_id: None,
-            tool_status: None,
-            tool_category: None,
-            tool_target: None,
-            tool_diff: None,
-        });
-        self.agent.streaming_msg_idx = Some(self.thread.messages.len() - 1);
+        // Do NOT pre-insert an empty Assistant message; blocks are appended lazily on arrival.
+        self.begin_agent_turn(agent, model.clone());
         self.agent.busy_label = Some(format!("{} ({model}) думает...", agent.label()));
         self.reset_turn_timing();
 
         self.agent.active_turn_id = self.agent.active_turn_id.wrapping_add(1);
         let turn_id = self.agent.active_turn_id;
-        self.agent.active_agent = Some(agent);
 
         let (cancel_tx, cancel_rx) = watch::channel(false);
         self.agent.cancel_tx = Some(cancel_tx);

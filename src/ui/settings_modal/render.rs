@@ -135,6 +135,11 @@ fn parameters(tab: SettingsTab, c: &AppConfig, t: &Theme) -> Vec<Parameter> {
                 "Показывать время и скорость под ответом.",
             ),
             toggle(
+                "Показывать скорость генерации (TPS)",
+                c.show_tokens_per_second,
+                "Показывать tok/s во время генерации и в статистике ответа.",
+            ),
+            toggle(
                 "Детали инструментов",
                 c.default_show_tool_details,
                 "Разворачивать шаги инструментов при открытии.",
@@ -214,7 +219,7 @@ fn parameters(tab: SettingsTab, c: &AppConfig, t: &Theme) -> Vec<Parameter> {
     }
 }
 impl SettingsModalState {
-    pub fn reset_selected(&self, c: &mut AppConfig) {
+    pub fn reset_selected(&mut self, c: &mut AppConfig) {
         let d = AppConfig::default();
         match (self.active_tab, self.selected) {
             (Startup, 0) => c.startup_action = d.startup_action,
@@ -237,7 +242,8 @@ impl SettingsModalState {
             (Interface, 2) => c.smooth_scroll = d.smooth_scroll,
             (Interface, 3) => c.scroll_lines_per_tick = d.scroll_lines_per_tick,
             (Interface, 4) => c.show_response_stats = d.show_response_stats,
-            (Interface, 5) => c.default_show_tool_details = d.default_show_tool_details,
+            (Interface, 5) => c.show_tokens_per_second = d.show_tokens_per_second,
+            (Interface, 6) => c.default_show_tool_details = d.default_show_tool_details,
             (System, 0) => c.agy_bin = d.agy_bin,
             (System, 1) => c.codex_bin = d.codex_bin,
             (System, 2) => c.notify_on_long_turn_secs = d.notify_on_long_turn_secs,
@@ -251,6 +257,7 @@ impl SettingsModalState {
             (Privacy, 2) => c.reset_safety_on_new_chat = d.reset_safety_on_new_chat,
             _ => {}
         }
+        self.refresh_binaries(c);
     }
 }
 
@@ -285,16 +292,8 @@ pub fn render_settings_modal(
     let mut x = 0;
     for (i, tab) in SettingsTab::ALL.into_iter().enumerate() {
         let active = s.active_tab == tab;
-        let label = if !wide && r.width >= 72 {
-            [
-                "Основные",
-                "Оркестрация",
-                "Интерфейс",
-                "Система",
-                "Клавиши",
-                "Приватность",
-            ][i]
-                .to_owned()
+        let label = if !wide && r.width >= 75 {
+            tab.label().to_owned()
         } else if wide || active {
             format!("{}  {}", i + 1, tab.label())
         } else {
@@ -314,20 +313,27 @@ pub fn render_settings_modal(
         r.height.saturating_sub(start + if dense { 2 } else { 5 }),
     );
     let first = (s.selected + 1).saturating_sub(body.height as usize);
+    let has_scroll = params.len() > body.height as usize;
+    let row_w = body.width.saturating_sub(u16::from(has_scroll));
     for (i, item) in params
         .iter()
         .enumerate()
         .skip(first)
         .take(body.height as usize)
     {
-        let a = row(body, (i - first) as u16);
+        let a = cols(row(body, (i - first) as u16), 0, row_w);
         let style = selected(t, s.selected == i);
-        let w = a.width / 2;
+        let w = if item.enabled.is_some() {
+            a.width.saturating_sub(11).max(a.width / 2)
+        } else {
+            a.width / 2
+        };
         f.render_widget(
             Paragraph::new(format!(" {}", clip(item.name, w.saturating_sub(2)))).style(style),
             a,
         );
-        let value = clip(&item.value, w.saturating_sub(5));
+        let val_w = a.width.saturating_sub(w);
+        let value = clip(&item.value, val_w.saturating_sub(3));
         let (value, fg) = match item.enabled {
             Some(on) => (
                 format!("{value}  "),
@@ -342,9 +348,12 @@ pub fn render_settings_modal(
             Paragraph::new(value)
                 .right_aligned()
                 .style(style.fg(t.c(fg))),
-            cols(a, w, a.width - w),
+            cols(a, w, val_w),
         );
         hits.push((a, Hit::Setting(i)));
+    }
+    if has_scroll {
+        scrollbar(f, body, first, params.len(), body.height as usize, t);
     }
     let foot = row(r, r.height - 1);
     if s.editing_text {

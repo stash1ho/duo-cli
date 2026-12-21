@@ -76,6 +76,7 @@ pub struct AppConfig {
     pub tasks_behavior: TasksPanelBehavior,
     pub scroll_lines_per_tick: usize,
     pub show_response_stats: bool,
+    pub show_tokens_per_second: bool,
     pub link_click_mode: LinkClickMode,
     pub auto_copy_selection: bool,
 
@@ -150,6 +151,7 @@ impl Default for AppConfig {
             tasks_behavior: TasksPanelBehavior::Expanded,
             scroll_lines_per_tick: 3,
             show_response_stats: true,
+            show_tokens_per_second: true,
             link_click_mode: LinkClickMode::CtrlClick,
             auto_copy_selection: false,
             notify_on_long_turn_secs: 0,
@@ -160,7 +162,7 @@ impl Default for AppConfig {
             keymap_profile: KeymapProfile::Standard,
             custom_keybinds: HashMap::new(),
             compact_ui: false,
-            display_mode: Some(DisplayMode::Standard),
+            display_mode: None,
         }
     }
 }

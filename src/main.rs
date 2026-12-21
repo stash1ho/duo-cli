@@ -3,6 +3,7 @@ mod app;
 mod backend;
 mod complete;
 mod config;
+mod format;
 mod orchestrator;
 #[cfg(test)]
 mod perf_bench;

@@ -1,6 +1,6 @@
 use crate::app::state::{ActivePermissionOverlay, ActiveQuestionOverlay, App};
 use crate::platform::maybe_notify_user;
-use crate::types::{AgentKind, BackendEvent};
+use crate::types::{AgentKind, BackendEvent, ChatMessage, MessageRole};
 use chrono::Utc;
 
 impl App {
@@ -22,8 +22,15 @@ impl App {
                 false
             }
             BackendEvent::SteerFallback(_) => true,
+            BackendEvent::TextItemBoundary(item_id) => {
+                if self.agent.streaming_item_id.as_deref() != Some(item_id.as_str()) {
+                    self.agent.streaming_msg_idx = None;
+                    self.agent.streaming_item_id = Some(item_id);
+                }
+                false
+            }
             BackendEvent::TextDelta(delta) => {
-                self.append_delta(delta);
+                self.append_delta(agent, delta);
                 false
             }
             BackendEvent::ToolUpdate(upd) => {
@@ -76,7 +83,7 @@ impl App {
                 false
             }
             BackendEvent::Done { final_text } => {
-                self.finish_response(final_text);
+                self.finish_response(agent, final_text);
                 true
             }
             BackendEvent::RequestPermission(req) => {
@@ -103,6 +110,7 @@ impl App {
                 false
             }
             BackendEvent::Error(err) => {
+                self.mark_running_tools_cancelled();
                 if let Some(idx) = self.agent.streaming_msg_idx.take() {
                     if self
                         .thread
@@ -126,13 +134,33 @@ impl App {
         }
     }
 
-    fn append_delta(&mut self, delta: String) {
+    fn append_delta(&mut self, agent: AgentKind, delta: String) {
         self.agent.metrics.record_delta(&delta);
+        self.agent.streamed_turn_text.push_str(&delta);
         if let Some(idx) = self.agent.streaming_msg_idx {
-            if let Some(msg) = self.thread.messages.get_mut(idx) {
-                msg.content.push_str(&delta);
+            if idx + 1 == self.thread.messages.len() {
+                if let Some(msg) = self.thread.messages.get_mut(idx) {
+                    if matches!(msg.role, MessageRole::Assistant(a) if a == agent) {
+                        msg.content.push_str(&delta);
+                        self.thread.updated_at = Utc::now();
+                        return;
+                    }
+                }
             }
         }
+        // Start a new chronological text segment (after tools or on item boundary).
+        // Skip opening whitespace-only chunks so empty text blocks are never created.
+        let cleaned = delta.trim_start_matches(['\n', '\r']);
+        if cleaned.is_empty() {
+            return;
+        }
+        let mut msg = ChatMessage::basic(MessageRole::Assistant(agent), cleaned.to_string());
+        msg.model = self.agent.active_turn_model.clone();
+        msg.turn_id = self.agent.active_turn_uid.clone();
+        msg.item_id = self.agent.streaming_item_id.clone();
+        self.thread.messages.push(msg);
+        self.agent.streaming_msg_idx = Some(self.thread.messages.len() - 1);
+        self.thread.updated_at = Utc::now();
     }
 
     fn apply_usage(
@@ -151,27 +179,84 @@ impl App {
             self.quota.agy_session_in = self.quota.agy_session_in.saturating_add(d_in);
             self.quota.agy_session_out = self.quota.agy_session_out.saturating_add(d_out);
         }
-        if let Some(tps) = self.agent.metrics.compute_usage_tps(output, visible_output) {
-            if let Some(idx) = self.agent.streaming_msg_idx {
-                if let Some(msg) = self.thread.messages.get_mut(idx) {
-                    msg.tokens_per_sec = Some(tps);
+        // Keep internal TPS calculation up to date; stats are stamped once at finish_response.
+        let _ = self.agent.metrics.compute_usage_tps(output, visible_output);
+    }
+
+    fn finish_response(&mut self, agent: AgentKind, final_text: String) {
+        let turn_start = self
+            .agent
+            .active_turn_start_idx
+            .unwrap_or_else(|| self.thread.messages.len());
+        let assistant_indices: Vec<usize> = (turn_start..self.thread.messages.len())
+            .filter(|&i| matches!(self.thread.messages[i].role, MessageRole::Assistant(a) if a == agent))
+            .collect();
+
+        if assistant_indices.is_empty() {
+            if !final_text.trim().is_empty() {
+                let mut msg = ChatMessage::basic(MessageRole::Assistant(agent), final_text);
+                msg.model = self.agent.active_turn_model.clone();
+                msg.turn_id = self.agent.active_turn_uid.clone();
+                msg.item_id = self.agent.streaming_item_id.clone();
+                self.thread.messages.push(msg);
+            }
+        } else {
+            let streamed_trim = self.agent.streamed_turn_text.trim();
+            let final_trim = final_text.trim();
+            if !final_trim.is_empty() && final_trim != streamed_trim {
+                if let Some(rest) = final_trim.strip_prefix(streamed_trim) {
+                    let rest = rest.trim_start_matches(['\n', '\r']);
+                    if !rest.is_empty() {
+                        if let Some(idx) = self.agent.streaming_msg_idx {
+                            if idx + 1 == self.thread.messages.len()
+                                && matches!(
+                                    self.thread.messages.get(idx).map(|m| &m.role),
+                                    Some(MessageRole::Assistant(a)) if *a == agent
+                                )
+                            {
+                                self.thread.messages[idx].content.push_str(rest);
+                            } else {
+                                let mut msg = ChatMessage::basic(
+                                    MessageRole::Assistant(agent),
+                                    rest.to_string(),
+                                );
+                                msg.model = self.agent.active_turn_model.clone();
+                                msg.turn_id = self.agent.active_turn_uid.clone();
+                                self.thread.messages.push(msg);
+                            }
+                        } else {
+                            let mut msg =
+                                ChatMessage::basic(MessageRole::Assistant(agent), rest.to_string());
+                            msg.model = self.agent.active_turn_model.clone();
+                            msg.turn_id = self.agent.active_turn_uid.clone();
+                            self.thread.messages.push(msg);
+                        }
+                    }
                 }
             }
         }
-    }
 
-    fn finish_response(&mut self, final_text: String) {
-        if let Some(idx) = self.agent.streaming_msg_idx {
-            if let Some(msg) = self.thread.messages.get_mut(idx) {
-                if msg.content.trim().is_empty() && !final_text.trim().is_empty() {
-                    msg.content = final_text;
+        // Recompute assistant indices for this turn and stamp final stats ONLY on the last block.
+        let final_indices: Vec<usize> = (turn_start..self.thread.messages.len())
+            .filter(|&i| matches!(self.thread.messages[i].role, MessageRole::Assistant(a) if a == agent))
+            .collect();
+        if let Some(&last_idx) = final_indices.last() {
+            let combined: String = final_indices
+                .iter()
+                .map(|&i| self.thread.messages[i].content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            let tps = self.agent.metrics.finalize_tps(&combined);
+            let secs = self.agent.metrics.elapsed_secs_f32();
+            for &idx in &final_indices[..final_indices.len() - 1] {
+                if let Some(m) = self.thread.messages.get_mut(idx) {
+                    m.response_secs = None;
+                    m.tokens_per_sec = None;
                 }
-                if msg.tokens_per_sec.is_none() {
-                    msg.tokens_per_sec = self.agent.metrics.finalize_tps(&msg.content);
-                }
-                if msg.response_secs.is_none() {
-                    msg.response_secs = self.agent.metrics.elapsed_secs_f32();
-                }
+            }
+            if let Some(last) = self.thread.messages.get_mut(last_idx) {
+                last.tokens_per_sec = tps;
+                last.response_secs = secs;
             }
         }
         self.thread.updated_at = Utc::now();

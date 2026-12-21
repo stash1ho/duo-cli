@@ -35,7 +35,9 @@ impl App {
                     });
             }
             KeyCode::Char('u' | 'г') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.modals.model_picker.query.clear()
+                let s = &mut self.modals.model_picker;
+                s.query.clear();
+                s.refilter();
             }
             KeyCode::Char(c)
                 if !key
@@ -121,12 +123,9 @@ impl App {
                     self.config.codex_model = m;
                     self.config.codex_effort = e;
                 }
-                #[cfg(not(test))]
-                if let Err(e) = self.base_config.save() {
-                    notice = format!("Модели применены, но ошибка сохранения: {e}");
-                }
                 self.modals.model_picker.open = false;
                 self.set_notice(notice);
+                self.spawn_save_config_with_error("Модели применены, но ошибка сохранения");
             }
             _ => {}
         }

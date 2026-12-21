@@ -245,6 +245,40 @@ pub(super) fn parse_acp_tool_summary(update: &Value) -> String {
     }
 }
 
+pub(super) fn extract_acp_tool_details(
+    name: &str,
+    args: &Value,
+    update: &Value,
+) -> (Option<String>, Vec<String>, Option<String>) {
+    let command = if name == "run_command" {
+        args.get("CommandLine")
+            .or_else(|| args.get("command"))
+            .and_then(Value::as_str)
+            .map(|s| truncate_chars(s.trim(), 240))
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    let mut files = Vec::new();
+    for key in ["Path", "AbsolutePath", "TargetFile", "path"] {
+        if let Some(p) = args.get(key).and_then(Value::as_str) {
+            let sp = short_path(p);
+            if !sp.is_empty() && !files.contains(&sp) {
+                files.push(sp);
+            }
+        }
+    }
+    let output = update
+        .pointer("/rawOutput/output")
+        .or_else(|| update.pointer("/rawOutput/stdout"))
+        .or_else(|| update.pointer("/content/text"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| truncate_chars(s, 1500));
+    (command, files, output)
+}
+
 fn short_path(path: &str) -> String {
     Path::new(path)
         .file_name()
