@@ -1,5 +1,4 @@
 use crate::app::state::{App, InputState};
-use crate::store::save_input_history;
 
 impl InputState {
     pub(in crate::app) fn reset_history_nav(&mut self) {
@@ -90,15 +89,11 @@ impl App {
             InputState::push_history_entry(&mut self.input.global_prompt_history, entry);
         }
         if self.config.persist_input_history {
-            if let Ok(rt) = tokio::runtime::Handle::try_current() {
-                let prompt = self.input.global_prompt_history.clone();
-                let bash_hist = self.input.global_bash_history.clone();
-                rt.spawn(async move {
-                    let _ = tokio::task::spawn_blocking(move || {
-                        save_input_history(&prompt, &bash_hist)
-                    })
-                    .await;
-                });
+            if let Err(e) = self.history.save_input_history(
+                self.input.global_prompt_history.clone(),
+                self.input.global_bash_history.clone(),
+            ) {
+                self.set_notice(e);
             }
         }
     }

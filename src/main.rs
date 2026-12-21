@@ -152,7 +152,11 @@ async fn main() -> io::Result<()> {
     restore_terminal();
     let _ = terminal.show_cursor();
 
-    run_res
+    if let Err(e) = run_res {
+        eprintln!("duo: {e}");
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

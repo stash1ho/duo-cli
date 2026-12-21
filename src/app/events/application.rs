@@ -8,15 +8,17 @@ use crate::types::{AgentKind, BackendEvent, MessageRole};
 impl App {
     pub(in crate::app) fn handle_app_event(&mut self, ev: AppEvent) {
         match ev {
-            AppEvent::ChatsLoaded(items) => {
+            AppEvent::ChatsLoaded(mut items) => {
+                self.history.reconcile_chat_list(&mut items);
                 self.modals.chat_list.items = items;
                 self.modals.chat_list.loading = false;
                 self.needs_redraw = true;
             }
-            AppEvent::ContinueLatestLoaded(items) => {
+            AppEvent::ContinueLatestLoaded(mut items) => {
                 if self.user_interacted_before_continue {
                     return;
                 }
+                self.history.reconcile_chat_list(&mut items);
                 let cur_ws = normalize_workspace_path(&self.thread.workspace);
                 let in_ws = items
                     .iter()

@@ -387,3 +387,351 @@ fn corrupt_codex_rollout_jsonl_skips_bad_lines() {
     assert_eq!(msgs[1].role, MessageRole::Assistant(AgentKind::Gpt));
     assert_eq!(msgs[1].content, "reply");
 }
+
+mod coordinator_tests {
+    use crate::store::coordinator::{HistoryStore, StorePaths};
+    use crate::store::metadata::load_chat_meta_from;
+    use crate::store::threads::load_duo_thread_from;
+    use crate::types::{ChatMessage, DuoThread, MessageRole};
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc as std_mpsc, Arc, Mutex};
+    use std::time::Duration;
+
+    struct TempRoot(PathBuf);
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_root(prefix: &str) -> TempRoot {
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        TempRoot(dir)
+    }
+
+    fn mk_thread(id: &str, title: &str, msg: &str, pinned: bool) -> DuoThread {
+        let mut t = DuoThread::new("/tmp/ws".into());
+        t.id = id.to_string();
+        t.title = title.to_string();
+        t.pinned = pinned;
+        t.messages.push(ChatMessage::basic(MessageRole::User, msg));
+        t
+    }
+
+    #[tokio::test]
+    async fn save_save_flush_keeps_latest_version() {
+        // Verify causal coalescing keeps latest save without crossing barriers or metadata ops.
+        let kept = HistoryStore::coalesce_for_test(vec![
+            (1, "save", Some("a")),
+            (2, "save", Some("a")),
+            (3, "rename", Some("a")),
+            (4, "save", Some("a")),
+            (5, "save", Some("a")),
+            (6, "save", Some("b")),
+            (7, "delete", Some("b")),
+            (8, "history", None),
+            (9, "history", None),
+            (10, "flush", None),
+            (11, "save", Some("a")),
+        ]);
+        assert_eq!(kept, vec![2, 3, 5, 7, 9, 10, 11]);
+
+        let root = temp_root("duo-coord-save-save");
+        let paths = StorePaths::in_dir(&root.0);
+        let mut store = HistoryStore::new(paths.clone(), |_| {});
+
+        store.save_thread(mk_thread("a", "A", "v1", false)).unwrap();
+        store.save_thread(mk_thread("a", "A", "v2", false)).unwrap();
+        store.save_thread(mk_thread("a", "A", "v3", false)).unwrap();
+        store.flush().await.unwrap();
+
+        let loaded = load_duo_thread_from(&paths.threads_dir, "a").unwrap();
+        assert_eq!(loaded.messages[0].content, "v3");
+        let tmps: Vec<_> = fs::read_dir(&paths.threads_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(tmps.is_empty());
+        store.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn unfinished_save_then_delete_flush_does_not_resurrect() {
+        let root = temp_root("duo-coord-save-del");
+        let paths = StorePaths::in_dir(&root.0);
+
+        let (entered_tx, entered_rx) = std_mpsc::channel::<()>();
+        let (release_tx, release_rx) = std_mpsc::channel::<()>();
+        let release_rx = Arc::new(Mutex::new(Some(release_rx)));
+        let entered_tx = Arc::new(Mutex::new(Some(entered_tx)));
+        let hook = Arc::new(move |label: &str| {
+            if label == "save:a" {
+                if let Some(tx) = entered_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = release_rx.lock().unwrap().take() {
+                    let _ = rx.recv();
+                }
+            }
+        });
+
+        let mut store = HistoryStore::new_with_hook(paths.clone(), Some(hook), |_| {});
+        store.save_thread(mk_thread("a", "A", "v1", true)).unwrap();
+        tokio::task::spawn_blocking(move || {
+            entered_rx.recv_timeout(Duration::from_secs(5)).unwrap()
+        })
+        .await
+        .unwrap();
+
+        // While save:a v1 is in-flight, queue v2, delete, and a stale v1 save.
+        store.save_thread(mk_thread("a", "A", "v2", true)).unwrap();
+        store
+            .delete_chat("duo:a".into(), Some("a".into()), false)
+            .unwrap();
+        store
+            .save_thread(mk_thread("a", "A", "stale", true))
+            .unwrap();
+
+        let _ = release_tx.send(());
+        store.flush().await.unwrap();
+
+        assert!(!paths.threads_dir.join("a.json").exists());
+        assert!(store.load_duo_thread("a").is_none());
+        let meta = load_chat_meta_from(&paths.meta_path);
+        assert!(!meta.pinned.contains("duo:a"));
+        assert!(!meta.custom_titles.contains_key("duo:a"));
+        store.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn save_rename_flush_preserves_new_title() {
+        let root = temp_root("duo-coord-rename");
+        let paths = StorePaths::in_dir(&root.0);
+        let mut store = HistoryStore::new(paths.clone(), |_| {});
+
+        store
+            .save_thread(mk_thread("a", "Old", "m1", false))
+            .unwrap();
+        store
+            .rename_chat("duo:a".into(), Some("a".into()), "New Title".into())
+            .unwrap();
+        // A stale Save snapshot arriving after Rename must keep the new title.
+        store
+            .save_thread(mk_thread("a", "Stale Old", "m2", false))
+            .unwrap();
+        store.flush().await.unwrap();
+
+        let disk = load_duo_thread_from(&paths.threads_dir, "a").unwrap();
+        assert_eq!(disk.title, "New Title");
+        assert_eq!(disk.messages[0].content, "m2");
+        let meta = load_chat_meta_from(&paths.meta_path);
+        assert_eq!(
+            meta.custom_titles.get("duo:a").map(String::as_str),
+            Some("New Title")
+        );
+        assert_eq!(store.load_duo_thread("a").unwrap().title, "New Title");
+        store.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn save_pin_and_unpin_flush_preserve_pin_state() {
+        let root = temp_root("duo-coord-pin");
+        let paths = StorePaths::in_dir(&root.0);
+        let mut store = HistoryStore::new(paths.clone(), |_| {});
+
+        store.save_thread(mk_thread("a", "A", "m1", false)).unwrap();
+        store
+            .set_pinned("duo:a".into(), Some("a".into()), true)
+            .unwrap();
+        store.save_thread(mk_thread("a", "A", "m2", false)).unwrap();
+        store.flush().await.unwrap();
+
+        assert!(
+            load_duo_thread_from(&paths.threads_dir, "a")
+                .unwrap()
+                .pinned
+        );
+        assert!(load_chat_meta_from(&paths.meta_path)
+            .pinned
+            .contains("duo:a"));
+
+        // Unpin must survive a subsequent stale Save snapshot with pinned=true.
+        store
+            .set_pinned("duo:a".into(), Some("a".into()), false)
+            .unwrap();
+        store.save_thread(mk_thread("a", "A", "m3", true)).unwrap();
+        store.flush().await.unwrap();
+
+        assert!(
+            !load_duo_thread_from(&paths.threads_dir, "a")
+                .unwrap()
+                .pinned
+        );
+        assert!(!load_chat_meta_from(&paths.meta_path)
+            .pinned
+            .contains("duo:a"));
+        assert!(!store.load_duo_thread("a").unwrap().pinned);
+        store.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn multiple_distinct_chats_persist_without_interference() {
+        let root = temp_root("duo-coord-multi");
+        let paths = StorePaths::in_dir(&root.0);
+        let mut store = HistoryStore::new(paths.clone(), |_| {});
+
+        for i in 0..5 {
+            store
+                .save_thread(mk_thread(
+                    &format!("c{i}"),
+                    &format!("Title {i}"),
+                    &format!("body-{i}"),
+                    false,
+                ))
+                .unwrap();
+        }
+        store
+            .rename_chat("duo:c2".into(), Some("c2".into()), "Renamed 2".into())
+            .unwrap();
+        store
+            .set_pinned("duo:c4".into(), Some("c4".into()), true)
+            .unwrap();
+        store
+            .delete_chat("duo:c1".into(), Some("c1".into()), false)
+            .unwrap();
+        store.flush().await.unwrap();
+
+        assert!(!paths.threads_dir.join("c1.json").exists());
+        assert_eq!(
+            load_duo_thread_from(&paths.threads_dir, "c0")
+                .unwrap()
+                .messages[0]
+                .content,
+            "body-0"
+        );
+        assert_eq!(
+            load_duo_thread_from(&paths.threads_dir, "c2")
+                .unwrap()
+                .title,
+            "Renamed 2"
+        );
+        assert_eq!(
+            load_duo_thread_from(&paths.threads_dir, "c3")
+                .unwrap()
+                .messages[0]
+                .content,
+            "body-3"
+        );
+        assert!(
+            load_duo_thread_from(&paths.threads_dir, "c4")
+                .unwrap()
+                .pinned
+        );
+        store.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn unexpected_worker_termination_reports_error_and_recovers_data() {
+        // (a) Worker task aborted externally while unacknowledged ops remain queued.
+        let root = temp_root("duo-coord-abort");
+        let paths = StorePaths::in_dir(&root.0);
+
+        let (entered_tx, entered_rx) = std_mpsc::channel::<()>();
+        let (release_tx, release_rx) = std_mpsc::channel::<()>();
+        let release_rx = Arc::new(Mutex::new(Some(release_rx)));
+        let entered_tx = Arc::new(Mutex::new(Some(entered_tx)));
+        let block_once = Arc::new(AtomicBool::new(true));
+        let block_once_h = block_once.clone();
+        let hook = Arc::new(move |label: &str| {
+            if label == "save:gate" && block_once_h.swap(false, Ordering::SeqCst) {
+                if let Some(tx) = entered_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = release_rx.lock().unwrap().take() {
+                    let _ = rx.recv();
+                }
+            }
+        });
+
+        let reported = Arc::new(Mutex::new(Vec::<String>::new()));
+        let reported_cb = reported.clone();
+        let mut store = HistoryStore::new_with_hook(paths.clone(), Some(hook), move |e| {
+            reported_cb.lock().unwrap().push(e);
+        });
+        store
+            .save_thread(mk_thread("gate", "Gate", "g1", false))
+            .unwrap();
+        tokio::task::spawn_blocking(move || {
+            entered_rx.recv_timeout(Duration::from_secs(5)).unwrap()
+        })
+        .await
+        .unwrap();
+        store
+            .save_thread(mk_thread("after-abort", "After", "kept", false))
+            .unwrap();
+
+        store.abort_worker_for_test().await;
+        // Release the orphaned blocking call so no thread hangs at test exit.
+        let _ = release_tx.send(());
+
+        let err = store
+            .save_thread(mk_thread("fallback", "Fallback", "saved-sync", false))
+            .expect_err("dead worker must return error");
+        assert!(err.contains("неожиданно"), "unexpected error: {err}");
+        assert!(!reported.lock().unwrap().is_empty());
+        assert!(load_duo_thread_from(&paths.threads_dir, "gate").is_some());
+        assert_eq!(
+            load_duo_thread_from(&paths.threads_dir, "after-abort")
+                .unwrap()
+                .messages[0]
+                .content,
+            "kept"
+        );
+        assert_eq!(
+            load_duo_thread_from(&paths.threads_dir, "fallback")
+                .unwrap()
+                .messages[0]
+                .content,
+            "saved-sync"
+        );
+
+        // (b) Panic inside spawn_blocking is caught; worker reports error and survives.
+        let root2 = temp_root("duo-coord-panic");
+        let paths2 = StorePaths::in_dir(&root2.0);
+        let panic_once = Arc::new(AtomicBool::new(true));
+        let panic_once_h = panic_once.clone();
+        let panic_hook = Arc::new(move |label: &str| {
+            if label == "save:panic-chat" && panic_once_h.swap(false, Ordering::SeqCst) {
+                panic!("simulated blocking panic");
+            }
+        });
+        let reported2 = Arc::new(Mutex::new(Vec::<String>::new()));
+        let reported2_cb = reported2.clone();
+        let mut store2 = HistoryStore::new_with_hook(paths2.clone(), Some(panic_hook), move |e| {
+            reported2_cb.lock().unwrap().push(e);
+        });
+        store2
+            .save_thread(mk_thread("panic-chat", "Panic", "boom", false))
+            .unwrap();
+        store2
+            .save_thread(mk_thread("survivor", "Survivor", "ok", false))
+            .unwrap();
+        let flush_errs = store2.flush().await.expect_err("panic must be reported");
+        assert!(
+            flush_errs.iter().any(|e| e.contains("Сбой задачи")),
+            "unexpected flush errs: {flush_errs:?}"
+        );
+        assert_eq!(
+            load_duo_thread_from(&paths2.threads_dir, "survivor")
+                .unwrap()
+                .messages[0]
+                .content,
+            "ok"
+        );
+        store2.shutdown().await.unwrap();
+    }
+}

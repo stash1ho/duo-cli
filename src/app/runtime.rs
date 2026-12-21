@@ -1,7 +1,6 @@
 use crate::app::state::{App, AppEvent};
 use crate::quota::{fetch_agy_usage, load_disk_quotas};
-use crate::store::{is_empty_thread, save_input_history, save_thread};
-use crate::types::DuoThread;
+use crate::store::is_empty_thread;
 use crossterm::event::EventStream;
 use futures::StreamExt;
 use ratatui::backend::CrosstermBackend;
@@ -32,24 +31,6 @@ impl App {
             }
 
             if self.should_quit {
-                self.cancel_active();
-                if let Some(stx) = self.save_tx.take() {
-                    if !is_empty_thread(&self.thread) {
-                        let _ = stx.send(self.thread.clone());
-                    }
-                    drop(stx);
-                    if let Some(task) = self.save_task.take() {
-                        let _ = task.await;
-                    }
-                } else {
-                    let _ = save_thread(&self.thread);
-                }
-                if self.config.persist_input_history {
-                    save_input_history(
-                        &self.input.global_prompt_history,
-                        &self.input.global_bash_history,
-                    );
-                }
                 break;
             }
 
@@ -86,7 +67,40 @@ impl App {
                 }
             }
         }
+
+        self.cancel_active();
+        if let Err(errs) = self.shutdown_persistence().await {
+            return Err(std::io::Error::other(format!(
+                "Ошибки сохранения при выходе:\n- {}",
+                errs.join("\n- ")
+            )));
+        }
         Ok(())
+    }
+
+    pub(in crate::app) async fn shutdown_persistence(&mut self) -> Result<(), Vec<String>> {
+        let mut errors = Vec::new();
+        if !is_empty_thread(&self.thread) {
+            if let Err(e) = self.history.save_thread(self.thread.clone()) {
+                errors.push(e);
+            }
+        }
+        if self.config.persist_input_history {
+            if let Err(e) = self.history.save_input_history(
+                self.input.global_prompt_history.clone(),
+                self.input.global_bash_history.clone(),
+            ) {
+                errors.push(e);
+            }
+        }
+        if let Err(mut shut_errs) = self.history.shutdown().await {
+            errors.append(&mut shut_errs);
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
     }
 
     pub(super) fn spawn_quota_refresh(&self) {
@@ -101,33 +115,18 @@ impl App {
         });
     }
 
-    pub(super) fn spawn_save_thread(&self) {
+    pub(super) fn spawn_save_thread(&mut self) {
         if is_empty_thread(&self.thread) {
             return;
         }
-        if let Some(ref stx) = self.save_tx {
-            let _ = stx.send(self.thread.clone());
-            return;
+        if let Err(e) = self.history.save_thread(self.thread.clone()) {
+            self.set_notice(e);
         }
-        let thread = self.thread.clone();
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let tx = self.tx.clone();
-            handle.spawn(async move {
-                match tokio::task::spawn_blocking(move || save_thread(&thread)).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) => {
-                        let _ =
-                            tx.send(AppEvent::SaveError(format!("Ошибка сохранения чата: {e}")));
-                    }
-                    Err(e) => {
-                        let _ = tx.send(AppEvent::SaveError(format!(
-                            "Сбой задачи сохранения чата: {e}"
-                        )));
-                    }
-                }
-            });
-        } else {
-            let _ = save_thread(&thread);
+    }
+
+    pub(in crate::app) fn save_or_clear_current_thread(&mut self) {
+        if let Err(e) = self.history.save_thread(self.thread.clone()) {
+            self.set_notice(e);
         }
     }
 
@@ -139,36 +138,5 @@ impl App {
                 let _ = tx.send(AppEvent::AgyUsageLoaded(snap));
             }
         });
-    }
-}
-
-pub(super) async fn run_thread_saver(
-    mut rx: mpsc::UnboundedReceiver<DuoThread>,
-    app_tx: mpsc::UnboundedSender<AppEvent>,
-) {
-    while let Some(first) = rx.recv().await {
-        let mut pending = vec![first];
-        while let Ok(next) = rx.try_recv() {
-            if let Some(slot) = pending.iter_mut().find(|t| t.id == next.id) {
-                *slot = next;
-            } else {
-                pending.push(next);
-            }
-        }
-        for thread in pending {
-            let res = tokio::task::spawn_blocking(move || save_thread(&thread)).await;
-            match res {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => {
-                    let _ =
-                        app_tx.send(AppEvent::SaveError(format!("Ошибка сохранения чата: {e}")));
-                }
-                Err(e) => {
-                    let _ = app_tx.send(AppEvent::SaveError(format!(
-                        "Сбой задачи сохранения чата: {e}"
-                    )));
-                }
-            }
-        }
     }
 }

@@ -1,0 +1,236 @@
+use crate::app::state::AppEvent;
+use crate::app::tests::fixtures::make_test_app_with_history;
+use crate::store::{HistoryStore, StorePaths};
+use crate::types::{ChatListEntry, ChatMessage, DuoThread, MessageRole, ThreadKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc as std_mpsc, Arc, Mutex};
+use std::time::Duration;
+
+struct TempDirGuard(PathBuf);
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn make_temp_root(prefix: &str) -> TempDirGuard {
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    TempDirGuard(dir)
+}
+
+fn make_thread(id: &str, title: &str, msg: &str) -> DuoThread {
+    let mut t = DuoThread::new("/tmp/ws".into());
+    t.id = id.to_string();
+    t.title = title.to_string();
+    t.messages.push(ChatMessage::basic(MessageRole::User, msg));
+    t
+}
+
+fn entry_for_duo(t: &DuoThread) -> ChatListEntry {
+    ChatListEntry {
+        id: t.id.clone(),
+        title: t.title.clone(),
+        updated_at: "2026-12-21 12:00".into(),
+        sort_ts: t.updated_at.timestamp(),
+        kind: ThreadKind::Gpt,
+        agy_id: None,
+        codex_id: None,
+        duo_thread_id: Some(t.id.clone()),
+        workspaces: vec![t.workspace.clone()],
+        pinned: t.pinned,
+    }
+}
+
+#[tokio::test]
+async fn deleting_active_chat_does_not_resurrect_on_shutdown() {
+    let root = make_temp_root("duo-app-delete-active");
+    let paths = StorePaths::in_dir(&root.0);
+    let history = HistoryStore::new(paths.clone(), |_| {});
+    let (mut app, _rx) = make_test_app_with_history(history);
+
+    let active = make_thread("active-id", "Активный", "сообщение");
+    app.thread = active.clone();
+    app.spawn_save_thread();
+    app.history.flush().await.unwrap();
+    let active_path = paths.threads_dir.join("active-id.json");
+    assert!(active_path.exists());
+
+    app.modals.chat_list.open = true;
+    app.modals.chat_list.items = vec![entry_for_duo(&active)];
+    app.modals.chat_list.confirm_delete = true;
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+    assert_ne!(app.thread.id, "active-id");
+    assert!(app.thread.messages.is_empty());
+
+    app.shutdown_persistence().await.unwrap();
+    assert!(!active_path.exists(), "deleted active chat was resurrected");
+}
+
+#[tokio::test]
+async fn save_switch_chat_and_reopen_returns_latest_while_disk_blocked() {
+    let root = make_temp_root("duo-app-switch-blocked");
+    let paths = StorePaths::in_dir(&root.0);
+
+    let (entered_tx, entered_rx) = std_mpsc::channel::<()>();
+    let (release_tx, release_rx) = std_mpsc::channel::<()>();
+    let release_rx = Arc::new(Mutex::new(Some(release_rx)));
+    let should_block = Arc::new(AtomicBool::new(false));
+    let should_block_h = should_block.clone();
+    let entered_tx_h = Arc::new(Mutex::new(Some(entered_tx)));
+    let hook = Arc::new(move |label: &str| {
+        if label == "save:chat-a" && should_block_h.swap(false, Ordering::SeqCst) {
+            if let Some(tx) = entered_tx_h.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = release_rx.lock().unwrap().take() {
+                let _ = rx.recv();
+            }
+        }
+    });
+
+    let history = HistoryStore::new_with_hook(paths.clone(), Some(hook), |_| {});
+    let (mut app, _rx) = make_test_app_with_history(history);
+
+    let chat_a = make_thread("chat-a", "Чат A", "a-v1");
+    let chat_b = make_thread("chat-b", "Чат B", "b-v1");
+    app.thread = chat_b.clone();
+    app.spawn_save_thread();
+    app.thread = chat_a.clone();
+    app.spawn_save_thread();
+    app.history.flush().await.unwrap();
+
+    // Block next save of chat-a before updating it and switching away and back.
+    should_block.store(true, Ordering::SeqCst);
+    app.thread
+        .messages
+        .push(ChatMessage::basic(MessageRole::User, "a-v2-latest"));
+    app.open_chat_entry(entry_for_duo(&chat_b));
+    assert_eq!(app.thread.id, "chat-b");
+
+    // Wait deterministically until worker is paused inside save:chat-a.
+    tokio::task::spawn_blocking(move || entered_rx.recv_timeout(Duration::from_secs(5)).unwrap())
+        .await
+        .unwrap();
+
+    // Fast reopen of chat-a while disk write is still blocked must see latest message.
+    app.open_chat_entry(entry_for_duo(&chat_a));
+    assert_eq!(app.thread.id, "chat-a");
+    assert!(app
+        .thread
+        .messages
+        .iter()
+        .any(|m| m.content == "a-v2-latest"));
+
+    // Release barrier and verify final disk content.
+    let _ = release_tx.send(());
+    app.shutdown_persistence().await.unwrap();
+    let raw = fs::read_to_string(paths.threads_dir.join("chat-a.json")).unwrap();
+    let saved: DuoThread = serde_json::from_str(&raw).unwrap();
+    assert!(saved.messages.iter().any(|m| m.content == "a-v2-latest"));
+}
+
+#[tokio::test]
+async fn shutdown_with_non_empty_queue_persists_all_changes() {
+    let root = make_temp_root("duo-app-shutdown-queue");
+    let paths = StorePaths::in_dir(&root.0);
+
+    let (entered_tx, entered_rx) = std_mpsc::channel::<()>();
+    let (release_tx, release_rx) = std_mpsc::channel::<()>();
+    let release_rx = Arc::new(Mutex::new(Some(release_rx)));
+    let entered_tx_h = Arc::new(Mutex::new(Some(entered_tx)));
+    let hook = Arc::new(move |label: &str| {
+        if label == "save:gate" {
+            if let Some(tx) = entered_tx_h.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = release_rx.lock().unwrap().take() {
+                let _ = rx.recv();
+            }
+        }
+    });
+
+    let history = HistoryStore::new_with_hook(paths.clone(), Some(hook), |_| {});
+    let (mut app, _rx) = make_test_app_with_history(history);
+
+    app.thread = make_thread("gate", "Gate", "first");
+    app.spawn_save_thread();
+    tokio::task::spawn_blocking(move || entered_rx.recv_timeout(Duration::from_secs(5)).unwrap())
+        .await
+        .unwrap();
+
+    // Queue final thread and input history while worker is blocked on gate.
+    app.thread = make_thread("final-chat", "Final", "last-msg");
+    app.config.persist_input_history = true;
+    app.input.global_prompt_history = vec!["saved-prompt".into()];
+    assert!(!paths.threads_dir.join("final-chat.json").exists());
+    assert!(!paths.history_path.exists());
+
+    let shut_task = tokio::spawn(async move {
+        let res = app.shutdown_persistence().await;
+        (app, res)
+    });
+    let _ = release_tx.send(());
+    let (_app, res) = tokio::time::timeout(Duration::from_secs(5), shut_task)
+        .await
+        .unwrap()
+        .unwrap();
+    res.unwrap();
+
+    assert!(paths.threads_dir.join("gate.json").exists());
+    let raw = fs::read_to_string(paths.threads_dir.join("final-chat.json")).unwrap();
+    let final_t: DuoThread = serde_json::from_str(&raw).unwrap();
+    assert_eq!(final_t.messages[0].content, "last-msg");
+    let hist_raw = fs::read_to_string(&paths.history_path).unwrap();
+    assert!(hist_raw.contains("saved-prompt"));
+}
+
+#[tokio::test]
+async fn filesystem_error_on_save_is_reported_to_app() {
+    let root = make_temp_root("duo-app-fs-err");
+    let paths = StorePaths::in_dir(&root.0);
+    // Block threads directory creation with a regular file.
+    fs::write(&paths.threads_dir, b"not-a-dir").unwrap();
+
+    let (err_tx, mut err_rx) = tokio::sync::mpsc::unbounded_channel();
+    let history = HistoryStore::new(paths, move |msg| {
+        let _ = err_tx.send(AppEvent::SaveError(msg));
+    });
+    let (mut app, _rx) = make_test_app_with_history(history);
+    app.thread = make_thread("err-chat", "Err", "hello");
+    app.spawn_save_thread();
+
+    let flush_res = app.history.flush().await;
+    assert!(flush_res.is_err());
+
+    let ev = err_rx.try_recv().expect("expected AppEvent::SaveError");
+    assert!(matches!(ev, AppEvent::SaveError(_)));
+    app.handle_app_event(ev);
+    assert!(app
+        .notice
+        .as_deref()
+        .is_some_and(|n| n.contains("Ошибка сохранения")));
+}
+
+#[tokio::test]
+async fn final_save_error_on_exit_is_not_swallowed() {
+    let root = make_temp_root("duo-app-exit-err");
+    let paths = StorePaths::in_dir(&root.0);
+    fs::write(&paths.threads_dir, b"not-a-dir").unwrap();
+
+    let history = HistoryStore::new(paths, |_| {});
+    let (mut app, _rx) = make_test_app_with_history(history);
+    app.thread = make_thread("exit-err", "Exit", "important");
+    app.config.persist_input_history = false;
+
+    let res = app.shutdown_persistence().await;
+    let errs = res.expect_err("final save error must not be swallowed");
+    assert!(
+        errs.iter().any(|e| e.contains("Ошибка сохранения")),
+        "unexpected errors: {errs:?}"
+    );
+}

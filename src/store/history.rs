@@ -1,3 +1,4 @@
+use crate::store::write_file_atomic;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -45,19 +46,10 @@ pub(super) fn save_input_history_to(
     prompt: &[String],
     bash: &[String],
 ) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
     let payload = InputHistory {
         prompt: trim_history_tail(prompt.to_vec(), 200),
         bash: trim_history_tail(bash.to_vec(), 200),
     };
     let body = serde_json::to_string(&payload).map_err(std::io::Error::other)?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, body)?;
-    fs::rename(&tmp, path)
-}
-
-pub(crate) fn save_input_history(prompt: &[String], bash: &[String]) {
-    let _ = save_input_history_to(&history_path(), prompt, bash);
+    write_file_atomic(path, body.as_bytes())
 }

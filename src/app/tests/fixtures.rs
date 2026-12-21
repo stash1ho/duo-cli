@@ -4,6 +4,7 @@ use crate::app::state::{
 };
 use crate::complete::CompletionState;
 use crate::config::AppConfig;
+use crate::store::{HistoryStore, StorePaths};
 use crate::theme::Theme;
 use crate::types::{ChatMode, DuoThread, OrchDirection, QuotaInfo, SafetyMode};
 use crate::ui::chat_list::ChatListState;
@@ -16,8 +17,16 @@ use crate::ui::usage_modal::UsageModalState;
 use tokio::sync::mpsc;
 
 pub(super) fn make_test_app() -> App {
-    let (tx, _rx) = mpsc::unbounded_channel();
-    App {
+    let dir = std::env::temp_dir().join(format!("duo-test-app-{}", uuid::Uuid::new_v4()));
+    let (app, _rx) = make_test_app_with_history(HistoryStore::new_sync(StorePaths::in_dir(&dir)));
+    app
+}
+
+pub(super) fn make_test_app_with_history(
+    history: HistoryStore,
+) -> (App, mpsc::UnboundedReceiver<crate::app::state::AppEvent>) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let app = App {
         config: AppConfig::default(),
         base_config: AppConfig::default(),
         active_project_config: None,
@@ -71,7 +80,7 @@ pub(super) fn make_test_app() -> App {
         needs_redraw: true,
         should_quit: false,
         tx,
-        save_tx: None,
-        save_task: None,
-    }
+        history,
+    };
+    (app, rx)
 }

@@ -138,7 +138,7 @@ impl App {
                 self.scroll_to_bottom();
                 self.viewport.clear_cache();
                 self.sync_history_from_thread();
-                self.spawn_save_thread();
+                self.save_or_clear_current_thread();
             }
             "/tasks" => {
                 self.tasks_expanded = !self.tasks_expanded;

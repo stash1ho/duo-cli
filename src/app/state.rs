@@ -4,7 +4,8 @@ use crate::config::{find_project_config, AppConfig, StartupAction, TasksPanelBeh
 use crate::orchestrator::{OrchEvent, PlanDecision};
 use crate::quota::{AgyQuotaSnapshot, DiskQuotaSnapshot};
 use crate::store::{
-    fallback_agy_models, list_all_chats, load_agy_models, load_codex_models, load_input_history,
+    fallback_agy_models, list_all_chats_in, load_agy_models, load_codex_models, load_input_history,
+    HistoryStore, StorePaths,
 };
 use crate::theme::Theme;
 use crate::types::{
@@ -414,8 +415,7 @@ pub(crate) struct App {
     pub(super) should_quit: bool,
 
     pub(super) tx: mpsc::UnboundedSender<AppEvent>,
-    pub(super) save_tx: Option<mpsc::UnboundedSender<DuoThread>>,
-    pub(super) save_task: Option<tokio::task::JoinHandle<()>>,
+    pub(super) history: HistoryStore,
 }
 
 impl App {
@@ -457,13 +457,10 @@ impl App {
         model_picker.sync_from_config(&config);
 
         let skills = discover_local_skills(&workspace);
-        let (save_tx, save_task) = if let Ok(rt) = tokio::runtime::Handle::try_current() {
-            let (stx, srx) = mpsc::unbounded_channel::<DuoThread>();
-            let task = rt.spawn(crate::app::runtime::run_thread_saver(srx, tx.clone()));
-            (Some(stx), Some(task))
-        } else {
-            (None, None)
-        };
+        let err_tx = tx.clone();
+        let history = HistoryStore::new(StorePaths::default_paths(), move |msg| {
+            let _ = err_tx.send(AppEvent::SaveError(msg));
+        });
         let mut app = Self {
             config,
             theme,
@@ -518,8 +515,7 @@ impl App {
             needs_redraw: true,
             should_quit: false,
             tx,
-            save_tx,
-            save_task,
+            history,
         };
 
         if let Some(id) = resume_id {
@@ -530,8 +526,11 @@ impl App {
             app.set_notice("Открываю последний чат...");
             let agy_bin = app.config.agy_bin.clone();
             let ctx = app.tx.clone();
+            let flush_handle = app.history.flush_handle();
+            let paths = app.history.paths().clone();
             tokio::spawn(async move {
-                let items = list_all_chats(&agy_bin).await;
+                flush_handle.flush().await;
+                let items = list_all_chats_in(&paths, &agy_bin).await;
                 let _ = ctx.send(AppEvent::ContinueLatestLoaded(items));
             });
         } else if startup_action == StartupAction::OpenChats {

@@ -1,19 +1,14 @@
 use crate::app::state::App;
 use crate::complete::discover_local_skills;
 use crate::config::{NewChatModePolicy, TasksPanelBehavior};
-use crate::store::{
-    load_duo_thread, load_native_agy_messages, load_native_codex_messages, save_thread,
-    sync_thread_with_native,
-};
+use crate::store::{load_native_agy_messages, load_native_codex_messages, sync_thread_with_native};
 use crate::types::{truncate_chars, ChatListEntry, ChatMessage, ChatMode, DuoThread, MessageRole};
 
 impl App {
     pub(in crate::app) fn resume_by_id(&mut self, id: &str) {
         let mode_override = self.explicit_mode.take();
-        if let Some(mut t) = load_duo_thread(id) {
-            if sync_thread_with_native(&mut t) {
-                let _ = save_thread(&t);
-            }
+        if let Some(mut t) = self.history.load_duo_thread(id) {
+            let synced = sync_thread_with_native(&mut t);
             if let Some(m) = mode_override {
                 self.mode = m;
             } else if t.agy_session_id.is_some() && t.codex_session_id.is_none() {
@@ -24,6 +19,9 @@ impl App {
             self.thread = t;
             self.skills = discover_local_skills(&self.thread.workspace);
             self.sync_history_from_thread();
+            if synced {
+                self.spawn_save_thread();
+            }
             self.set_notice(format!("Открыт чат {}", self.thread.title));
             return;
         }
@@ -58,6 +56,7 @@ impl App {
         if self.agent.busy_label.is_some() {
             self.cancel_active();
         }
+        self.spawn_save_thread();
         self.modals.clear_overlays();
         self.input.pending_images.clear();
         self.set_bash_mode(false);
@@ -65,7 +64,7 @@ impl App {
         let mode_override = self.explicit_mode.take();
 
         if let Some(ref did) = entry.duo_thread_id {
-            if let Some(mut t) = load_duo_thread(did) {
+            if let Some(mut t) = self.history.load_duo_thread(did) {
                 let synced = sync_thread_with_native(&mut t);
                 if let Some(m) = mode_override {
                     self.mode = m;
@@ -127,11 +126,17 @@ impl App {
     }
 
     pub(in crate::app) fn new_chat(&mut self) {
+        self.reset_to_new_chat(true);
+    }
+
+    pub(in crate::app) fn reset_to_new_chat(&mut self, save_current: bool) {
         self.user_interacted_before_continue = true;
         if self.agent.busy_label.is_some() {
             self.cancel_active();
         }
-        self.spawn_save_thread();
+        if save_current {
+            self.spawn_save_thread();
+        }
         self.thread = DuoThread::new(self.thread.workspace.clone());
         self.set_bash_mode(false);
         self.modals.clear_overlays();
