@@ -77,6 +77,20 @@ impl App {
                 self.apply_clipboard_paste(image, text);
                 self.needs_redraw = true;
             }
+            AppEvent::DiffLoaded {
+                req_id,
+                entries,
+                notice,
+            } => {
+                if req_id != self.modals.diff_req_id || !self.modals.diff_modal.open {
+                    return;
+                }
+                self.modals.diff_modal.open_with(entries);
+                if let Some(msg) = notice {
+                    self.set_notice(msg);
+                }
+                self.needs_redraw = true;
+            }
             AppEvent::BashCdResult {
                 turn_id,
                 command,

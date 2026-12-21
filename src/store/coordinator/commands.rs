@@ -1,8 +1,9 @@
+use super::coalesce::coalesce_push;
 use crate::types::DuoThread;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 
 pub(super) type ErrorCallback = Arc<dyn Fn(String) + Send + Sync>;
 
@@ -61,7 +62,7 @@ pub(super) enum FlushMode {
 }
 
 pub(super) enum HistoryCommand {
-    SaveThread(DuoThread),
+    SaveThread(Arc<DuoThread>),
     DeleteChat {
         entry_key: String,
         duo_thread_id: Option<String>,
@@ -94,9 +95,132 @@ pub(super) struct Envelope {
     pub(super) cmd: HistoryCommand,
 }
 
+struct QueueInner {
+    items: Vec<Envelope>,
+    segment_start: usize,
+    closed: bool,
+    sender_count: usize,
+}
+
+pub(super) struct CoalescedSender {
+    inner: Arc<Mutex<QueueInner>>,
+    notify: Arc<Notify>,
+}
+
+impl CoalescedSender {
+    pub(super) fn send(&self, env: Envelope) -> Result<(), ()> {
+        {
+            let mut q = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if q.closed {
+                return Err(());
+            }
+            let q = &mut *q;
+            coalesce_push(&mut q.items, &mut q.segment_start, env);
+        }
+        self.notify.notify_one();
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .items
+            .len()
+    }
+}
+
+impl Clone for CoalescedSender {
+    fn clone(&self) -> Self {
+        {
+            let mut q = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            q.sender_count += 1;
+        }
+        Self {
+            inner: Arc::clone(&self.inner),
+            notify: Arc::clone(&self.notify),
+        }
+    }
+}
+
+impl Drop for CoalescedSender {
+    fn drop(&mut self) {
+        let became_closed = {
+            let mut q = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            q.sender_count = q.sender_count.saturating_sub(1);
+            if q.sender_count == 0 {
+                q.closed = true;
+                true
+            } else {
+                false
+            }
+        };
+        if became_closed {
+            self.notify.notify_one();
+        }
+    }
+}
+
+pub(super) struct CoalescedReceiver {
+    inner: Arc<Mutex<QueueInner>>,
+    notify: Arc<Notify>,
+}
+
+impl CoalescedReceiver {
+    pub(super) async fn recv_batch(&mut self) -> Option<Vec<Envelope>> {
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+
+            let maybe = {
+                let mut q = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                if !q.items.is_empty() {
+                    q.segment_start = 0;
+                    Some(Some(std::mem::take(&mut q.items)))
+                } else if q.closed {
+                    Some(None)
+                } else {
+                    None
+                }
+            };
+            if let Some(res) = maybe {
+                return res;
+            }
+            notified.await;
+        }
+    }
+}
+
+impl Drop for CoalescedReceiver {
+    fn drop(&mut self) {
+        let mut q = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        q.closed = true;
+        q.items.clear();
+    }
+}
+
+pub(super) fn coalesced_channel() -> (CoalescedSender, CoalescedReceiver) {
+    let inner = Arc::new(Mutex::new(QueueInner {
+        items: Vec::new(),
+        segment_start: 0,
+        closed: false,
+        sender_count: 1,
+    }));
+    let notify = Arc::new(Notify::new());
+    (
+        CoalescedSender {
+            inner: Arc::clone(&inner),
+            notify: Arc::clone(&notify),
+        },
+        CoalescedReceiver { inner, notify },
+    )
+}
+
 #[derive(Clone)]
 pub(super) enum ReplayOp {
-    SaveThread(DuoThread),
+    SaveThread(Arc<DuoThread>),
     DeleteChat {
         entry_key: String,
         duo_thread_id: Option<String>,
@@ -122,7 +246,7 @@ pub(super) enum ReplayOp {
 impl ReplayOp {
     pub(super) fn to_command(&self) -> HistoryCommand {
         match self {
-            Self::SaveThread(t) => HistoryCommand::SaveThread(t.clone()),
+            Self::SaveThread(t) => HistoryCommand::SaveThread(Arc::clone(t)),
             Self::DeleteChat {
                 entry_key,
                 duo_thread_id,

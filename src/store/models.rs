@@ -1,8 +1,10 @@
+use crate::platform::run_command_bounded;
 use crate::types::ModelOption;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs;
-use tokio::process::Command;
+use std::time::Duration;
 
 /// Load selectable Codex models from `~/.codex/models_cache.json`.
 pub(crate) fn load_codex_models() -> Vec<ModelOption> {
@@ -103,12 +105,17 @@ fn fallback_codex_models() -> Vec<ModelOption> {
 
 /// Load selectable AGY models via `agy models` (with safe fallback).
 pub(crate) async fn load_agy_models(agy_bin: &str) -> Vec<ModelOption> {
-    let mut cmd = Command::new(agy_bin);
-    cmd.arg("models").kill_on_drop(true);
-    if let Ok(Ok(out)) =
-        tokio::time::timeout(std::time::Duration::from_secs(10), cmd.output()).await
+    if let Ok(out) = run_command_bounded(
+        OsStr::new(agy_bin),
+        &["models"],
+        None,
+        Duration::from_secs(10),
+        1024 * 1024,
+        true,
+    )
+    .await
     {
-        if out.status.success() {
+        if out.status.success() && !out.truncated {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let parsed = parse_agy_models_output(&stdout);
             if !parsed.is_empty() {

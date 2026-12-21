@@ -96,6 +96,16 @@ impl App {
                 maybe_ev = rx.recv() => {
                     if let Some(ev) = maybe_ev {
                         self.handle_app_event(ev);
+                        const MAX_APP_EVENTS_PER_FRAME: usize = 256;
+                        for _ in 1..MAX_APP_EVENTS_PER_FRAME {
+                            if self.should_quit {
+                                break;
+                            }
+                            match rx.try_recv() {
+                                Ok(next) => self.handle_app_event(next),
+                                Err(_) => break,
+                            }
+                        }
                     }
                 }
                 maybe_term = events.next() => {
@@ -115,6 +125,20 @@ impl App {
         self.shutdown_active_tasks().await;
         let shutdown_res = self.shutdown_persistence().await;
         combine_exit_errors(runtime_err, shutdown_res)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn bench_run_loop<S, F>(
+        &mut self,
+        rx: mpsc::UnboundedReceiver<AppEvent>,
+        events: &mut S,
+        draw_fn: F,
+    ) -> std::io::Result<()>
+    where
+        S: Stream<Item = std::io::Result<Event>> + Unpin,
+        F: FnMut(&mut Self) -> std::io::Result<()>,
+    {
+        self.run_loop(rx, events, draw_fn).await
     }
 
     pub(in crate::app) async fn shutdown_active_tasks(&mut self) {

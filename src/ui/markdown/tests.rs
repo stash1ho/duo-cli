@@ -274,3 +274,32 @@ fn test_markdown_wrap_joins_and_agy_bold_style() {
         RowWrapJoin::SoftDirect
     );
 }
+
+#[test]
+fn test_wrap_plain_fast_path_matches_edge_cases() {
+    use super::wrapping::wrap_plain_with_joins;
+
+    assert_eq!(
+        wrap_plain_with_joins("  fn main() {", 40),
+        vec![("  fn main() {".to_string(), RowWrapJoin::Newline)]
+    );
+    assert_eq!(
+        wrap_plain_with_joins("foo   ", 40),
+        vec![("foo".to_string(), RowWrapJoin::Newline)]
+    );
+    assert_eq!(
+        wrap_plain_with_joins("   ", 40),
+        vec![("   ".to_string(), RowWrapJoin::Newline)]
+    );
+    let tab_wrapped = wrap_plain_with_joins("\tfoo", 40);
+    assert_eq!(tab_wrapped.len(), 1);
+    assert!(tab_wrapped[0].0.contains("foo"));
+    assert_eq!(
+        wrap_plain_with_joins("привет мир", 40),
+        vec![("привет мир".to_string(), RowWrapJoin::Newline)]
+    );
+    let long = "a".repeat(30);
+    let long_wrapped = wrap_plain_with_joins(&long, 10);
+    assert_eq!(long_wrapped.len(), 3);
+    assert_eq!(long_wrapped[1].1, RowWrapJoin::SoftDirect);
+}

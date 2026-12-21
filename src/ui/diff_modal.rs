@@ -15,14 +15,24 @@ pub struct DiffEntry {
 #[derive(Debug, Default)]
 pub struct DiffModalState {
     pub open: bool,
+    pub loading: bool,
     pub entries: Vec<DiffEntry>,
     pub selected: usize,
     pub scroll: usize,
 }
 
 impl DiffModalState {
+    pub fn open_loading(&mut self) {
+        self.open = true;
+        self.loading = true;
+        self.entries.clear();
+        self.selected = 0;
+        self.scroll = 0;
+    }
+
     pub fn open_with(&mut self, entries: Vec<DiffEntry>) {
         self.open = true;
+        self.loading = false;
         self.entries = entries;
         self.selected = self.entries.len().saturating_sub(1);
         self.scroll = 0;
@@ -63,7 +73,9 @@ pub fn render_diff_modal(f: &mut Frame, state: &DiffModalState, theme: &Theme) {
     };
 
     let count = state.entries.len();
-    let title = if let Some(cur) = state.current_entry() {
+    let title = if state.loading {
+        " Diff изменений (загрузка...) ".to_string()
+    } else if let Some(cur) = state.current_entry() {
         format!(
             " Diff изменений ({}/{}) · {} ",
             state.selected.min(count.saturating_sub(1)) + 1,
@@ -132,10 +144,21 @@ pub fn render_diff_modal(f: &mut Frame, state: &DiffModalState, theme: &Theme) {
 
     let visible_h = chunks[1].height as usize;
     let body_w = chunks[1].width.saturating_sub(2) as usize;
-    if let Some(entry) = state.current_entry() {
-        let all_lines: Vec<Line<'static>> = entry
+    if state.loading {
+        f.render_widget(
+            Paragraph::new(" Загрузка git diff...")
+                .style(Style::default().fg(theme.c(&theme.muted))),
+            chunks[1],
+        );
+    } else if let Some(entry) = state.current_entry() {
+        let total_lines = entry.diff.lines().count();
+        let max_scroll = total_lines.saturating_sub(visible_h);
+        let top = state.scroll.min(max_scroll);
+        let slice: Vec<Line<'static>> = entry
             .diff
             .lines()
+            .skip(top)
+            .take(visible_h)
             .map(|raw| {
                 let st =
                     if raw.starts_with("+++") || raw.starts_with("---") || raw.starts_with("diff ")
@@ -160,14 +183,6 @@ pub fn render_diff_modal(f: &mut Frame, state: &DiffModalState, theme: &Theme) {
                 ))
             })
             .collect();
-
-        let max_scroll = all_lines.len().saturating_sub(visible_h);
-        let top = state.scroll.min(max_scroll);
-        let slice = all_lines
-            .into_iter()
-            .skip(top)
-            .take(visible_h)
-            .collect::<Vec<_>>();
         f.render_widget(Paragraph::new(slice), chunks[1]);
     } else {
         f.render_widget(
@@ -252,5 +267,57 @@ mod tests {
         assert!(text.contains("edit a.rs"), "missing entry title: {text}");
         assert!(text.contains("+a"), "missing added diff line: {text}");
         assert!(text.contains("-b"), "missing removed diff line: {text}");
+    }
+
+    #[test]
+    fn test_diff_modal_slices_visible_lines_and_clamps_eof() {
+        use ratatui::{backend::TestBackend, Terminal};
+
+        let diff = (0..200)
+            .map(|i| format!("+diff_row_{i:03}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut st = DiffModalState::default();
+        st.open_with(vec![DiffEntry {
+            title: "big.rs".into(),
+            diff,
+        }]);
+        st.scroll = 100;
+        let theme = Theme::default();
+        let mut terminal = Terminal::new(TestBackend::new(90, 20)).unwrap();
+        terminal
+            .draw(|f| render_diff_modal(f, &st, &theme))
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(
+            text.contains("+diff_row_100"),
+            "expected row 100 at scroll=100: {text}"
+        );
+        assert!(
+            !text.contains("+diff_row_099"),
+            "row 099 should be scrolled above viewport"
+        );
+
+        st.scroll = 9999;
+        terminal
+            .draw(|f| render_diff_modal(f, &st, &theme))
+            .unwrap();
+        let eof_text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(
+            eof_text.contains("+diff_row_199"),
+            "expected final row 199 when clamped at EOF: {eof_text}"
+        );
     }
 }

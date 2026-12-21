@@ -71,6 +71,12 @@ pub(in crate::ui) struct FeedRenderCache {
     block_link_id_bases: Vec<usize>,
     feed_revision: u64,
     cached_search: Option<CachedSearch>,
+    last_synced_rev: Option<u64>,
+    last_show_tool_details: bool,
+    last_show_response_stats: bool,
+    last_busy: bool,
+    last_spinner_tick: usize,
+    spinner_block_indices: Vec<usize>,
 }
 
 impl FeedRenderCache {
@@ -81,10 +87,17 @@ impl FeedRenderCache {
         self.block_link_id_bases.clear();
         self.feed_revision = self.feed_revision.wrapping_add(1);
         self.cached_search = None;
+        self.last_synced_rev = None;
+        self.spinner_block_indices.clear();
     }
 
     pub(super) fn total_lines(&self) -> usize {
         *self.block_line_offsets.last().unwrap_or(&0)
+    }
+
+    #[cfg(test)]
+    pub(in crate::ui) fn blocks_len(&self) -> usize {
+        self.blocks.len()
     }
 
     pub(super) fn sync(
@@ -101,6 +114,18 @@ impl FeedRenderCache {
                 || k.feed_theme_hash != feed_theme_hash
                 || k.thread_id != view.thread.id
         });
+        let busy = view.busy_label.is_some();
+        if !layout_changed
+            && view.thread_rev.is_some()
+            && view.thread_rev == self.last_synced_rev
+            && view.show_tool_details == self.last_show_tool_details
+            && view.config.show_response_stats == self.last_show_response_stats
+            && busy == self.last_busy
+            && (self.spinner_block_indices.is_empty()
+                || view.spinner_tick == self.last_spinner_tick)
+        {
+            return;
+        }
         let mut any_changed = false;
         if layout_changed {
             self.blocks.clear();
@@ -109,11 +134,12 @@ impl FeedRenderCache {
                 content_width,
                 feed_theme_hash,
             });
+            self.last_synced_rev = None;
             any_changed = true;
         }
 
+        self.spinner_block_indices.clear();
         let msgs = &view.thread.messages;
-        let busy = view.busy_label.is_some();
         let mut msg_idx = 0usize;
         let mut b_idx = 0usize;
 
@@ -129,6 +155,10 @@ impl FeedRenderCache {
                     && msgs[msg_idx..].iter().all(|m| {
                         matches!(m.role, MessageRole::Assistant(_)) && m.content.trim().is_empty()
                     });
+                if tool_group_uses_spinner(view.theme.tool_style, busy, is_active_tail_group, group)
+                {
+                    self.spinner_block_indices.push(b_idx);
+                }
                 let content_len_sum: usize = group.iter().map(|m| m.content.len()).sum();
                 let hash = fingerprint_tool_group(view, busy, is_active_tail_group, group);
                 let hit = self.blocks.get(b_idx).is_some_and(|b| {
@@ -212,6 +242,12 @@ impl FeedRenderCache {
             }
             self.feed_revision = self.feed_revision.wrapping_add(1);
         }
+
+        self.last_synced_rev = view.thread_rev;
+        self.last_show_tool_details = view.show_tool_details;
+        self.last_show_response_stats = view.config.show_response_stats;
+        self.last_busy = busy;
+        self.last_spinner_tick = view.spinner_tick;
     }
 
     pub(super) fn search_matches(&mut self, view: &UiView<'_>) -> Vec<usize> {

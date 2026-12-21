@@ -14,7 +14,7 @@ use crate::types::{
     TaskStep,
 };
 use crate::ui::chat_list::ChatListState;
-use crate::ui::diff_modal::DiffModalState;
+use crate::ui::diff_modal::{DiffEntry, DiffModalState};
 use crate::ui::keys_modal::KeysModalState;
 use crate::ui::model_picker::ModelPickerState;
 use crate::ui::settings_modal::SettingsModalState;
@@ -91,6 +91,11 @@ pub(crate) enum AppEvent {
     ClipboardPasted {
         image: Option<Vec<u8>>,
         text: Option<String>,
+    },
+    DiffLoaded {
+        req_id: u64,
+        entries: Vec<DiffEntry>,
+        notice: Option<String>,
     },
     BashCdResult {
         turn_id: u64,
@@ -355,6 +360,7 @@ pub(super) struct ModalState {
     pub(super) theme_picker: ThemePickerState,
     pub(super) settings_modal: SettingsModalState,
     pub(super) diff_modal: DiffModalState,
+    pub(super) diff_req_id: u64,
     pub(super) keys_modal: KeysModalState,
 }
 
@@ -407,10 +413,44 @@ pub(crate) struct StartupOptions {
     pub open_history: bool,
 }
 
+pub(super) struct TrackedThread {
+    inner: DuoThread,
+    rev: u64,
+}
+
+impl TrackedThread {
+    pub(super) fn new(inner: DuoThread) -> Self {
+        Self { inner, rev: 1 }
+    }
+
+    pub(super) fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    pub(super) fn replace(&mut self, inner: DuoThread) {
+        self.inner = inner;
+        self.rev = self.rev.wrapping_add(1);
+    }
+}
+
+impl std::ops::Deref for TrackedThread {
+    type Target = DuoThread;
+    fn deref(&self) -> &DuoThread {
+        &self.inner
+    }
+}
+
+impl std::ops::DerefMut for TrackedThread {
+    fn deref_mut(&mut self) -> &mut DuoThread {
+        self.rev = self.rev.wrapping_add(1);
+        &mut self.inner
+    }
+}
+
 pub(crate) struct App {
     pub(super) config: AppConfig,
     pub(super) theme: Theme,
-    pub(super) thread: DuoThread,
+    pub(super) thread: TrackedThread,
     pub(super) mode: ChatMode,
     pub(super) orch_dir: OrchDirection,
     pub(super) safety: SafetyMode,
@@ -492,7 +532,7 @@ impl App {
         let mut app = Self {
             config,
             theme,
-            thread: DuoThread::new(workspace),
+            thread: TrackedThread::new(DuoThread::new(workspace)),
             mode,
             orch_dir,
             safety,
@@ -525,6 +565,7 @@ impl App {
                 theme_picker: ThemePickerState::default(),
                 settings_modal: SettingsModalState::default(),
                 diff_modal: DiffModalState::default(),
+                diff_req_id: 0,
                 keys_modal: KeysModalState::default(),
             },
             prev_workspace: None,
@@ -600,5 +641,240 @@ impl App {
 
     pub(super) fn clear_notice(&mut self) {
         self.notice.clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_bench(
+        config: AppConfig,
+        theme: Theme,
+        workspace: String,
+        paths: StorePaths,
+    ) -> (Self, mpsc::UnboundedReceiver<AppEvent>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let err_tx = tx.clone();
+        let history = HistoryStore::new(paths, move |msg| {
+            let _ = err_tx.send(AppEvent::SaveError(msg));
+        });
+        let app = Self {
+            config: config.clone(),
+            base_config: config,
+            theme,
+            thread: TrackedThread::new(DuoThread::new(workspace)),
+            mode: ChatMode::Gemini,
+            orch_dir: OrchDirection::GeminiToGpt,
+            safety: SafetyMode::Safe,
+            quota: QuotaInfo::default(),
+            input: InputState {
+                lines: vec![String::new()],
+                cursor_row: 0,
+                cursor_col: 0,
+                prompt_history: Vec::new(),
+                bash_history: Vec::new(),
+                global_prompt_history: Vec::new(),
+                global_bash_history: Vec::new(),
+                history_idx: None,
+                history_draft: None,
+                completion: CompletionState::default(),
+                completion_req_id: 0,
+                pending_images: Vec::new(),
+                bash_mode: false,
+            },
+            scroll: ScrollState::default(),
+            agent: AgentRuntimeState::default(),
+            spinner_tick: 0,
+            modals: ModalState {
+                active_plan_confirm: None,
+                active_permission: None,
+                active_question: None,
+                chat_list: ChatListState::default(),
+                model_picker: ModelPickerState::default(),
+                usage_modal: UsageModalState::default(),
+                theme_picker: ThemePickerState::default(),
+                settings_modal: SettingsModalState::default(),
+                diff_modal: DiffModalState::default(),
+                diff_req_id: 0,
+                keys_modal: KeysModalState::default(),
+            },
+            prev_workspace: None,
+            show_tool_details: false,
+            tasks: Vec::new(),
+            tasks_expanded: false,
+            viewport: ViewportState::default(),
+            selection: SelectionState::default(),
+            active_project_config: None,
+            search: SearchState::default(),
+            skills: Vec::new(),
+            notice: NoticeState::default(),
+            explicit_mode: None,
+            user_interacted_before_continue: false,
+            needs_redraw: true,
+            should_quit: false,
+            tx,
+            history,
+            bg_tasks: Vec::new(),
+        };
+        (app, rx)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_set_thread(&mut self, thread: DuoThread) {
+        self.thread.replace(thread);
+        self.scroll.anchor_top = None;
+        self.scroll.anim_target = None;
+        self.scroll.anim_pos = None;
+        self.needs_redraw = true;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_clear_md_cache(&mut self) {
+        self.viewport.clear_cache();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_md_cache_len(&self) -> usize {
+        self.viewport.md_cache.md_len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_feed_blocks_len(&self) -> usize {
+        self.viewport.md_cache.feed_blocks_len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_bg_tasks_len(&self) -> usize {
+        self.bg_tasks.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_draining_tasks_len(&self) -> usize {
+        self.agent.draining_tasks.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_handle_app_event(&mut self, ev: AppEvent) {
+        self.handle_app_event(ev);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_handle_term_event(&mut self, ev: crossterm::event::Event) {
+        self.handle_term_event(ev);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_open_chat_entry(&mut self, entry: ChatListEntry) {
+        self.open_chat_entry(entry);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_open_chat_list_items(&mut self, items: Vec<ChatListEntry>) {
+        self.modals.chat_list.open = true;
+        self.modals.chat_list.loading = false;
+        self.modals.chat_list.items = items;
+        self.modals.chat_list.selected = 0;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_open_diff_modal_entries(
+        &mut self,
+        entries: Vec<crate::ui::diff_modal::DiffEntry>,
+    ) {
+        self.modals.diff_modal.open_with(entries);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_set_settings_open(&mut self, open: bool) {
+        self.modals.settings_modal.open = open;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_set_usage_open(&mut self, open: bool) {
+        self.modals.usage_modal.open = open;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_close_all_modals(&mut self) {
+        self.modals.chat_list.open = false;
+        self.modals.diff_modal.open = false;
+        self.modals.settings_modal.open = false;
+        self.modals.usage_modal.open = false;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_set_scroll_anchor(&mut self, anchor: Option<usize>) {
+        self.scroll.anchor_top = anchor;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_scroll_max(&self) -> usize {
+        self.scroll.max
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_set_busy(&mut self, label: Option<&str>) {
+        self.agent.busy_label = label.map(str::to_string);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_bump_spinner(&mut self) {
+        self.spinner_tick = self.spinner_tick.wrapping_add(1);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_start_streaming_turn(&mut self, agent: AgentKind) -> u64 {
+        let turn_id = self.agent.next_turn_id();
+        self.agent.active_agent = Some(agent);
+        self.agent.busy_label = Some("Streaming".to_string());
+        self.agent.streaming_msg_idx = None;
+        turn_id
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_idle_tick(&mut self) -> bool {
+        if self
+            .notice
+            .expire_if_elapsed(std::time::Duration::from_secs(4))
+        {
+            self.needs_redraw = true;
+            return true;
+        }
+        false
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_needs_redraw(&self) -> bool {
+        self.needs_redraw
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_clear_redraw(&mut self) {
+        self.needs_redraw = false;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_track_noop_bg_task(&mut self) {
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let h = rt.spawn(async {});
+            self.track_bg_task(h);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_set_diff_scroll(&mut self, scroll: usize) {
+        self.modals.diff_modal.scroll = scroll;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_sender(&self) -> mpsc::UnboundedSender<AppEvent> {
+        self.tx.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_quit(&mut self) {
+        self.should_quit = true;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_last_msg_len(&self) -> usize {
+        self.thread.messages.last().map_or(0, |m| m.content.len())
     }
 }

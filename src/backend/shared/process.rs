@@ -103,26 +103,62 @@ pub(in crate::backend) fn configure_process_group(cmd: &mut std::process::Comman
     let _ = cmd;
 }
 
-pub(in crate::backend) async fn signal_process_group(pid: u32, signal: &str) {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::backend) enum SignalOutcome {
+    Delivered,
+    NoSuchProcess,
+    Failed(String),
+}
+
+pub(in crate::backend) async fn signal_process_group_with_bins(
+    bins: &[&str],
+    pid: u32,
+    signal: &str,
+) -> SignalOutcome {
     #[cfg(unix)]
     {
+        if pid == 0 || pid > i32::MAX as u32 {
+            return SignalOutcome::Failed(format!("invalid pgid {pid}"));
+        }
         let sig_arg = format!("-{signal}");
         let pgid_arg = format!("-{pid}");
-        for bin in ["kill", "/bin/kill"] {
+        for bin in bins {
             let mut cmd = Command::new(bin);
-            cmd.args([&sig_arg, &pgid_arg])
+            cmd.args([&sig_arg, "--", &pgid_arg])
+                .env("LC_ALL", "C")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
+                .stderr(Stdio::piped())
                 .kill_on_drop(true);
-            match tokio::time::timeout(Duration::from_millis(500), cmd.status()).await {
+            match tokio::time::timeout(Duration::from_millis(500), cmd.output()).await {
+                Ok(Ok(out)) if out.status.success() => return SignalOutcome::Delivered,
+                Ok(Ok(out)) => {
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    let lower = stderr.to_ascii_lowercase();
+                    if lower.contains("no such process") || lower.contains("esrch") {
+                        return SignalOutcome::NoSuchProcess;
+                    }
+                    return SignalOutcome::Failed(format!(
+                        "{bin} exited {:?}: {stderr}",
+                        out.status.code()
+                    ));
+                }
                 Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                _ => break,
+                Ok(Err(e)) => return SignalOutcome::Failed(format!("spawn {bin}: {e}")),
+                Err(_) => return SignalOutcome::Failed(format!("{bin} timed out")),
             }
         }
+        SignalOutcome::Failed("kill binary not found".into())
     }
     #[cfg(not(unix))]
-    let _ = (pid, signal);
+    {
+        let _ = (bins, pid, signal);
+        SignalOutcome::NoSuchProcess
+    }
+}
+
+pub(in crate::backend) async fn signal_process_group(pid: u32, signal: &str) -> SignalOutcome {
+    signal_process_group_with_bins(&["kill", "/bin/kill", "/usr/bin/kill"], pid, signal).await
 }
 
 pub(in crate::backend) async fn terminate_child_process_group(
@@ -134,15 +170,43 @@ pub(in crate::backend) async fn terminate_child_process_group(
     if *reaped {
         return None;
     }
+    #[cfg(unix)]
     if let Some(pid) = pgid {
-        signal_process_group(pid, "TERM").await;
+        // Keep the group leader unreaped until both SIGTERM and SIGKILL have been
+        // delivered to `-pgid` so the kernel reserves the PID/PGID against reuse.
+        match signal_process_group(pid, "TERM").await {
+            SignalOutcome::Delivered => {
+                tokio::time::sleep(term_grace).await;
+                if matches!(
+                    signal_process_group(pid, "KILL").await,
+                    SignalOutcome::Failed(_)
+                ) {
+                    let _ = tokio::time::timeout(Duration::from_secs(1), child.kill()).await;
+                }
+            }
+            SignalOutcome::NoSuchProcess => {}
+            SignalOutcome::Failed(_) => {
+                let _ = tokio::time::timeout(Duration::from_secs(1), child.kill()).await;
+            }
+        }
+        if let Ok(Ok(st)) = tokio::time::timeout(Duration::from_secs(1), child.wait()).await {
+            *reaped = true;
+            return Some(st);
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(1), child.kill()).await;
+        return if let Ok(Some(st)) = child.try_wait() {
+            *reaped = true;
+            Some(st)
+        } else {
+            None
+        };
     }
+
+    #[cfg(not(unix))]
+    let _ = pgid;
     if let Ok(Ok(st)) = tokio::time::timeout(term_grace, child.wait()).await {
         *reaped = true;
         return Some(st);
-    }
-    if let Some(pid) = pgid {
-        signal_process_group(pid, "KILL").await;
     }
     let _ = tokio::time::timeout(Duration::from_secs(1), child.kill()).await;
     if let Ok(Some(st)) = child.try_wait() {
@@ -357,20 +421,15 @@ impl RpcProcess {
         self.close_stdin();
         let status = if self.reaped {
             None
-        } else if cancel_rpc.is_some() {
-            if let Ok(Ok(st)) = tokio::time::timeout(CANCEL_EXIT_GRACE, self.child.wait()).await {
-                self.reaped = true;
-                Some(st)
-            } else {
-                terminate_child_process_group(
-                    &mut self.child,
-                    self.pgid,
-                    &mut self.reaped,
-                    SIGTERM_GRACE,
-                )
-                .await
-            }
         } else {
+            if cancel_rpc.is_some() {
+                // Wait briefly for stdout EOF without reaping `self.child` so its PGID
+                // stays reserved until the process group is fully terminated.
+                let _ = tokio::time::timeout(CANCEL_EXIT_GRACE, async {
+                    while let Ok(Some(_)) = self.lines.next_line().await {}
+                })
+                .await;
+            }
             terminate_child_process_group(
                 &mut self.child,
                 self.pgid,

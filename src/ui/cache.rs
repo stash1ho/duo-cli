@@ -246,6 +246,11 @@ impl MarkdownRenderCache {
     }
 
     #[cfg(test)]
+    pub(crate) fn feed_blocks_len(&self) -> usize {
+        self.feed.blocks_len()
+    }
+
+    #[cfg(test)]
     pub(crate) fn md_contains(&self, msg_id: &str) -> bool {
         self.md.entries.contains_key(msg_id)
     }

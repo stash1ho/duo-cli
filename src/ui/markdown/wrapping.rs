@@ -23,9 +23,7 @@ fn push_styled_piece(dest: &mut Vec<Span<'static>>, text: &str, style: Style) {
     }
     if let Some(last) = dest.last_mut() {
         if last.style == style {
-            let mut merged = last.content.to_string();
-            merged.push_str(text);
-            last.content = merged.into();
+            last.content.to_mut().push_str(text);
             return;
         }
     }
@@ -135,6 +133,13 @@ pub fn wrap_plain_with_joins(text: &str, max_width: usize) -> Vec<(String, RowWr
     let w = max_width.max(4);
     if text.is_empty() {
         return vec![(String::new(), RowWrapJoin::Newline)];
+    }
+    let trimmed_end = text.trim_end();
+    if !trimmed_end.is_empty()
+        && trimmed_end.len() <= w
+        && trimmed_end.bytes().all(|b| (0x20..0x7f).contains(&b))
+    {
+        return vec![(trimmed_end.to_string(), RowWrapJoin::Newline)];
     }
     let mut lines = Vec::new();
     let mut links = Vec::new();

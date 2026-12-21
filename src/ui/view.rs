@@ -104,6 +104,7 @@ pub struct PlanConfirmOverlayView<'a> {
 
 pub struct UiView<'a> {
     pub thread: &'a DuoThread,
+    pub thread_rev: Option<u64>,
     pub mode: ChatMode,
     pub bash_mode: bool,
     pub orch_dir: OrchDirection,

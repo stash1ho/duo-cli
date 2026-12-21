@@ -33,10 +33,9 @@ fn find_matching_backticks(chars: &[char], start: usize) -> Option<(usize, usize
 fn find_closing_delim(
     chars: &[char],
     start: usize,
-    delim: &str,
+    dchars: &[char],
     forbid_right_alnum: bool,
 ) -> Option<usize> {
-    let dchars: Vec<char> = delim.chars().collect();
     let dlen = dchars.len();
     let mut k = start;
     while k + dlen <= chars.len() {
@@ -77,6 +76,17 @@ pub(super) fn parse_inline_segments(
     styles: InlineStyles,
     next_link_id: &mut usize,
 ) -> Vec<InlineSeg> {
+    if !line
+        .bytes()
+        .any(|b| matches!(b, b'\\' | b'`' | b'[' | b'*' | b'~' | b'_'))
+        && !line.contains("://")
+    {
+        return vec![InlineSeg {
+            text: line.to_string(),
+            style: styles.base,
+            link: None,
+        }];
+    }
     let chars: Vec<char> = line.chars().collect();
     let mut segs = Vec::new();
     parse_inline_segments_inner(&chars, styles, styles.base, next_link_id, 0, &mut segs);
@@ -180,7 +190,7 @@ fn parse_inline_segments_inner(
                 && chars[i + 2] == '*'
                 && !chars[i + 3].is_whitespace()
             {
-                if let Some(end) = find_closing_delim(chars, i + 3, "***", false) {
+                if let Some(end) = find_closing_delim(chars, i + 3, &['*', '*', '*'], false) {
                     push_buf(&mut buf, segs, base_style);
                     let mut child_style = if let Some(fg) = styles.bold.fg {
                         base_style.fg(fg)
@@ -206,7 +216,7 @@ fn parse_inline_segments_inner(
                 && chars[i + 1] == '~'
                 && !chars[i + 2].is_whitespace()
             {
-                if let Some(end) = find_closing_delim(chars, i + 2, "~~", false) {
+                if let Some(end) = find_closing_delim(chars, i + 2, &['~', '~'], false) {
                     push_buf(&mut buf, segs, base_style);
                     let child_style = styles.strike;
                     parse_inline_segments_inner(
@@ -228,7 +238,7 @@ fn parse_inline_segments_inner(
                 && chars[i + 2] != '*'
                 && !chars[i + 2].is_whitespace()
             {
-                if let Some(end) = find_closing_delim(chars, i + 2, "**", false) {
+                if let Some(end) = find_closing_delim(chars, i + 2, &['*', '*'], false) {
                     push_buf(&mut buf, segs, base_style);
                     let mut child_style = if base_style == styles.base {
                         styles.bold
@@ -259,7 +269,7 @@ fn parse_inline_segments_inner(
                 && chars[i + 1] != chars[i]
                 && (i == 0 || !chars[i - 1].is_alphanumeric())
             {
-                let delim = if chars[i] == '*' { "*" } else { "_" };
+                let delim: &[char] = if chars[i] == '*' { &['*'] } else { &['_'] };
                 if let Some(end) = find_closing_delim(chars, i + 1, delim, true) {
                     push_buf(&mut buf, segs, base_style);
                     let child_style = base_style.add_modifier(Modifier::ITALIC);

@@ -1,6 +1,6 @@
 use crate::app::state::{
     AgentRuntimeState, App, InputState, ModalState, NoticeState, ScrollState, SearchState,
-    SelectionState, ViewportState,
+    SelectionState, TrackedThread, ViewportState,
 };
 use crate::complete::CompletionState;
 use crate::config::AppConfig;
@@ -31,7 +31,7 @@ pub(super) fn make_test_app_with_history(
         base_config: AppConfig::default(),
         active_project_config: None,
         theme: Theme::default(),
-        thread: DuoThread::new("/tmp".to_string()),
+        thread: TrackedThread::new(DuoThread::new("/tmp".to_string())),
         mode: ChatMode::Gemini,
         orch_dir: OrchDirection::GeminiToGpt,
         safety: SafetyMode::Safe,
@@ -64,6 +64,7 @@ pub(super) fn make_test_app_with_history(
             theme_picker: ThemePickerState::default(),
             settings_modal: SettingsModalState::default(),
             diff_modal: DiffModalState::default(),
+            diff_req_id: 0,
             keys_modal: KeysModalState::default(),
         },
         prev_workspace: None,

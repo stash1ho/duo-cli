@@ -5,87 +5,92 @@ use super::commands::{command_touches_thread, Envelope, HistoryCommand, ReplayOp
 use crate::types::DuoThread;
 use std::collections::VecDeque;
 #[cfg(test)]
+use std::sync::Arc;
+#[cfg(test)]
 use tokio::sync::oneshot;
 
+pub(super) fn coalesce_push(out: &mut Vec<Envelope>, segment_start: &mut usize, env: Envelope) {
+    let Envelope { seq, cmd } = env;
+    match cmd {
+        HistoryCommand::Flush { .. } | HistoryCommand::Shutdown(_) => {
+            out.push(Envelope { seq, cmd });
+            *segment_start = out.len();
+        }
+        HistoryCommand::SaveThread(new_t) => {
+            let mut remove_idx = None;
+            for idx in (*segment_start..out.len()).rev() {
+                if !command_touches_thread(&out[idx].cmd, &new_t.id) {
+                    continue;
+                }
+                if matches!(out[idx].cmd, HistoryCommand::SaveThread(_)) {
+                    remove_idx = Some(idx);
+                }
+                break;
+            }
+            if let Some(idx) = remove_idx {
+                out.remove(idx);
+            }
+            out.push(Envelope {
+                seq,
+                cmd: HistoryCommand::SaveThread(new_t),
+            });
+        }
+        HistoryCommand::DeleteChat {
+            entry_key,
+            duo_thread_id: Some(id),
+            mut agy_id,
+            mut codex_id,
+        } => {
+            let mut i = *segment_start;
+            while i < out.len() {
+                if matches!(&out[i].cmd, HistoryCommand::SaveThread(old) if old.id == id) {
+                    if let HistoryCommand::SaveThread(old) = out.remove(i).cmd {
+                        if agy_id.is_none() {
+                            agy_id = old.agy_session_id.clone();
+                        }
+                        if codex_id.is_none() {
+                            codex_id = old.codex_session_id.clone();
+                        }
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            out.push(Envelope {
+                seq,
+                cmd: HistoryCommand::DeleteChat {
+                    entry_key,
+                    duo_thread_id: Some(id),
+                    agy_id,
+                    codex_id,
+                },
+            });
+        }
+        HistoryCommand::SaveInputHistory { prompt, bash } => {
+            let mut i = *segment_start;
+            while i < out.len() {
+                if matches!(out[i].cmd, HistoryCommand::SaveInputHistory { .. }) {
+                    out.remove(i);
+                } else {
+                    i += 1;
+                }
+            }
+            out.push(Envelope {
+                seq,
+                cmd: HistoryCommand::SaveInputHistory { prompt, bash },
+            });
+        }
+        other => out.push(Envelope { seq, cmd: other }),
+    }
+}
+
+#[cfg(test)]
 pub(super) fn coalesce_batch(raw: Vec<Envelope>) -> Vec<Envelope> {
     let mut out: Vec<Envelope> = Vec::with_capacity(raw.len());
     let mut segment_start = 0usize;
-
     for env in raw {
-        let Envelope { seq, cmd } = env;
-        match cmd {
-            HistoryCommand::Flush { .. } | HistoryCommand::Shutdown(_) => {
-                out.push(Envelope { seq, cmd });
-                segment_start = out.len();
-            }
-            HistoryCommand::SaveThread(new_t) => {
-                let mut remove_idx = None;
-                for idx in (segment_start..out.len()).rev() {
-                    if !command_touches_thread(&out[idx].cmd, &new_t.id) {
-                        continue;
-                    }
-                    if matches!(out[idx].cmd, HistoryCommand::SaveThread(_)) {
-                        remove_idx = Some(idx);
-                    }
-                    break;
-                }
-                if let Some(idx) = remove_idx {
-                    out.remove(idx);
-                }
-                out.push(Envelope {
-                    seq,
-                    cmd: HistoryCommand::SaveThread(new_t),
-                });
-            }
-            HistoryCommand::DeleteChat {
-                entry_key,
-                duo_thread_id: Some(id),
-                mut agy_id,
-                mut codex_id,
-            } => {
-                let mut i = segment_start;
-                while i < out.len() {
-                    if matches!(&out[i].cmd, HistoryCommand::SaveThread(old) if old.id == id) {
-                        if let HistoryCommand::SaveThread(old) = out.remove(i).cmd {
-                            if agy_id.is_none() {
-                                agy_id = old.agy_session_id;
-                            }
-                            if codex_id.is_none() {
-                                codex_id = old.codex_session_id;
-                            }
-                        }
-                    } else {
-                        i += 1;
-                    }
-                }
-                out.push(Envelope {
-                    seq,
-                    cmd: HistoryCommand::DeleteChat {
-                        entry_key,
-                        duo_thread_id: Some(id),
-                        agy_id,
-                        codex_id,
-                    },
-                });
-            }
-            HistoryCommand::SaveInputHistory { prompt, bash } => {
-                let mut i = segment_start;
-                while i < out.len() {
-                    if matches!(out[i].cmd, HistoryCommand::SaveInputHistory { .. }) {
-                        out.remove(i);
-                    } else {
-                        i += 1;
-                    }
-                }
-                out.push(Envelope {
-                    seq,
-                    cmd: HistoryCommand::SaveInputHistory { prompt, bash },
-                });
-            }
-            other => out.push(Envelope { seq, cmd: other }),
-        }
+        coalesce_push(&mut out, &mut segment_start, env);
     }
-
     out
 }
 
@@ -154,7 +159,7 @@ pub(super) fn coalesce_for_test(ops: Vec<(u64, &str, Option<&str>)>) -> Vec<u64>
                 "save" => {
                     let mut t = DuoThread::new("/tmp".into());
                     t.id = id.unwrap().to_string();
-                    HistoryCommand::SaveThread(t)
+                    HistoryCommand::SaveThread(Arc::new(t))
                 }
                 "delete" => HistoryCommand::DeleteChat {
                     entry_key: format!("duo:{}", id.unwrap()),

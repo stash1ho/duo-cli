@@ -25,6 +25,17 @@ pub(crate) use models::{
 };
 pub(crate) use native::{load_native_agy_messages, load_native_codex_messages};
 pub(crate) use threads::{fork_thread, is_empty_thread, list_all_chats_in};
+#[cfg(test)]
+pub(crate) fn save_thread_to_dir(
+    dir: &Path,
+    thread: &crate::types::DuoThread,
+) -> std::io::Result<()> {
+    threads::save_thread_to_dir(dir, thread)
+}
+#[cfg(test)]
+pub(crate) fn load_duo_thread_from(dir: &Path, id: &str) -> Option<crate::types::DuoThread> {
+    threads::load_duo_thread_from(dir, id)
+}
 pub(crate) use workspaces::normalize_workspace_path;
 
 /// Atomically replace `path` using a unique sibling temp file and clean it up on failure.

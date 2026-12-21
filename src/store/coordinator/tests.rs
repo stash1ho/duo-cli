@@ -585,3 +585,47 @@ fn delete_thread_propagates_non_notfound_io_errors() {
         assert_eq!(save_err.kind(), ErrorKind::PermissionDenied);
     }
 }
+
+#[tokio::test]
+async fn coalesced_queue_collapses_rapid_saves_while_worker_is_blocked() {
+    let root = make_temp_root("duo-coalesced-queue");
+    let paths = StorePaths::in_dir(&root.0);
+    let (entered_tx, entered_rx) = std_mpsc::channel::<()>();
+    let (release_tx, release_rx) = std_mpsc::channel::<()>();
+    let entered_tx_h = Arc::new(Mutex::new(Some(entered_tx)));
+    let release_rx_h = Arc::new(Mutex::new(Some(release_rx)));
+    let pause_first = Arc::new(AtomicBool::new(true));
+
+    let hook = Arc::new(move |label: &str| {
+        if label == "save:c1" && pause_first.swap(false, Ordering::SeqCst) {
+            if let Some(tx) = entered_tx_h.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = release_rx_h.lock().unwrap().take() {
+                let _ = rx.recv();
+            }
+        }
+    });
+
+    let mut store = HistoryStore::new_with_hook(paths.clone(), Some(hook), |_| {});
+    store
+        .save_thread(make_thread("c1", "Coalesce", "v0"))
+        .unwrap();
+    wait_rx(entered_rx).await;
+
+    for i in 1..=50 {
+        store
+            .save_thread(make_thread("c1", "Coalesce", &format!("v{i}")))
+            .unwrap();
+    }
+    assert_eq!(
+        store.pending_channel_len_for_test(),
+        1,
+        "expected 50 rapid saves to coalesce into 1 queued command"
+    );
+
+    let _ = release_tx.send(());
+    store.flush().await.unwrap();
+    let on_disk = load_duo_thread_from(&paths.threads_dir, "c1").unwrap();
+    assert_eq!(on_disk.messages[0].content, "v50");
+}

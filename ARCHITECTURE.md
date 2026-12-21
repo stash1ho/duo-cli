@@ -41,8 +41,10 @@ flowchart TD
     markdown --> theme
     markdown --> types
     platform --> types
+    store --> platform
     store --> types
     complete --> types
+    quota --> platform
     quota --> types
 ```
 
@@ -50,18 +52,19 @@ flowchart TD
 
 | Путь в `src/` | Ответственность |
 | --- | --- |
-| `main.rs`, `platform/` | CLI, запуск Tokio (`ExitCode` для штатного drop runtime), вход и выход из TUI, буфер обмена, открытие ссылок, OSC 8 |
-| `app/state.rs`, `runtime.rs`, `render.rs` | Состояние, цикл событий, подготовка `UiView` и приём геометрии кадра |
-| `app/events/`, `app/modals/` | Маршрутизация клавиш, мыши и фоновых событий, реакции открытых окон |
+| `main.rs`, `platform/` | CLI, запуск Tokio (`ExitCode` для штатного drop runtime), вход и выход из TUI, ограниченный запуск внешних команд (`platform/proc.rs`: таймауты, лимиты stdout, изоляция PGID), буфер обмена, открытие ссылок, OSC 8 |
+| `app/state.rs`, `runtime.rs`, `render.rs` | Состояние (`TrackedThread` с `rev` при `DerefMut`/`replace`), цикл событий (batch-дренирование до 256 `AppEvent` за кадр), подготовка `UiView` (с `thread_rev`) и приём геометрии кадра |
+| `app/events/`, `app/modals/` | Маршрутизация клавиш, мыши и фоновых событий, реакции открытых окон (`modals/diff.rs`: асинхронный `git diff` через `AppEvent::DiffLoaded` с `diff_req_id`) |
 | `app/input/`, `app/commands/`, `complete.rs` | Редактор, история, вложения, автодополнение, slash-команды и Bash |
 | `app/agents/`, `app/chat/` | Запуск и отмена ходов, очередь, инструменты, чаты, поиск и прокрутка |
 | `ui/layout.rs`, `ui/view.rs`, `ui/input/` | Геометрия, контракт кадра, ввод и преобразования координат |
-| `ui/chat_feed/`, `ui/markdown/`, `ui/cache.rs` | Строки сообщений, Markdown, переносы, видимая область и кеш |
+| `ui/chat_feed/`, `ui/markdown/`, `ui/cache.rs` | Строки сообщений (O(1) fast-skip в `FeedRenderCache::sync`), Markdown (fast-path без аллокаций и O(1) слияние спанов), переносы, видимая область (`diff_modal` строит только видимое окно) и кеш |
 | `backend/mod.rs`, `backend/bash.rs` | Общий вход для агентов, сборка handoff, отдельный запуск shell |
-| `backend/agy/`, `backend/codex/`, `backend/shared/{process,rpc}.rs` | Протоколы, настройка сессии, поток, разрешения; общий `RpcProcess` (группа процессов Unix, ограниченный `16 KiB` head+tail сбор stderr с непрерывным drain, `SIGTERM → wait → SIGKILL → reap`, `reaped`-guard), cancel-aware запись RPC с таймаутами, таймаут шагов инициализации и ожидание ответа UI |
+| `backend/agy/`, `backend/codex/`, `backend/shared/{process,rpc}.rs` | Протоколы, настройка сессии, поток, разрешения; общий `RpcProcess` (группа процессов Unix, `SignalOutcome`, `kill -<SIG> -- -<pgid>` с `LC_ALL=C`, удержание лидера без reaping до завершения `SIGTERM → grace → SIGKILL`, ожидание stdout EOF в `cancel_and_shutdown`, ограниченный `16 KiB` head+tail сбор stderr с непрерывным drain, `reaped`-guard), cancel-aware запись RPC с таймаутами, таймаут шагов инициализации и ожидание ответа UI |
 | `orchestrator/` | Разбор делегации, роли, выполнение фаз и цикл ревью |
-| `store/`, `config/`, `theme.rs` | Координатор сохранения истории (`store/coordinator/{mod,commands,coalesce,worker,recovery,reconcile}.rs`), потоки, метаданные (`ChatMetaLoadError`), модели, пути, настройки и тема |
-| `types.rs`, `quota.rs`, `sanitize/` | Общие типы, квоты и очистка собранного текста |
+| `store/`, `config/`, `theme.rs` | Координатор сохранения истории (`store/coordinator/{mod,commands,coalesce,worker,recovery,reconcile}.rs`: `CoalescedSender`/`CoalescedReceiver` и `Arc<DuoThread>` с zero-clone записью без override), потоки, метаданные (`ChatMetaLoadError`), модели, пути, настройки и тема |
+| `types.rs`, `quota.rs`, `sanitize/` | Общие типы, квоты (ограниченный `agy usage --json`) и очистка собранного текста (`Cow` + байтовый диспетчер триггеров) |
+| `perf_bench.rs` (`#[cfg(test)]`, `#[ignore]`) | Повторяемые синтетические release-бенчмарки (категории A–F, без пороговых assertion в обычном CI) |
 
 ## Сообщение и ответ
 

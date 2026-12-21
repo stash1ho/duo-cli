@@ -1,9 +1,11 @@
+use crate::platform::run_command_bounded;
 use crate::types::QuotaInfo;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tokio::process::Command;
+use std::time::Duration;
 
 /// Parsed remaining percentage quotas from `agy usage --json`.
 #[derive(Debug, Clone, Default)]
@@ -116,13 +118,17 @@ pub struct DiskQuotaSnapshot {
 
 /// Fetch official AGY account quota via `agy usage --json`.
 pub async fn fetch_agy_usage(agy_bin: &str) -> Option<AgyQuotaSnapshot> {
-    let mut cmd = Command::new(agy_bin);
-    cmd.args(["usage", "--json"]).kill_on_drop(true);
-    let out = tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !out.status.success() {
+    let out = run_command_bounded(
+        OsStr::new(agy_bin),
+        &["usage", "--json"],
+        None,
+        Duration::from_secs(8),
+        1024 * 1024,
+        true,
+    )
+    .await
+    .ok()?;
+    if !out.status.success() || out.truncated {
         return None;
     }
     let stdout = String::from_utf8_lossy(&out.stdout);

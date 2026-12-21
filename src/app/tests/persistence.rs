@@ -53,7 +53,7 @@ async fn deleting_active_chat_does_not_resurrect_on_shutdown() {
     let (mut app, _rx) = make_test_app_with_history(history);
 
     let active = make_thread("active-id", "Активный", "сообщение");
-    app.thread = active.clone();
+    app.thread.replace(active.clone());
     app.spawn_save_thread();
     app.history.flush().await.unwrap();
     let active_path = paths.threads_dir.join("active-id.json");
@@ -98,9 +98,9 @@ async fn save_switch_chat_and_reopen_returns_latest_while_disk_blocked() {
 
     let chat_a = make_thread("chat-a", "Чат A", "a-v1");
     let chat_b = make_thread("chat-b", "Чат B", "b-v1");
-    app.thread = chat_b.clone();
+    app.thread.replace(chat_b.clone());
     app.spawn_save_thread();
-    app.thread = chat_a.clone();
+    app.thread.replace(chat_a.clone());
     app.spawn_save_thread();
     app.history.flush().await.unwrap();
 
@@ -157,14 +157,15 @@ async fn shutdown_with_non_empty_queue_persists_all_changes() {
     let history = HistoryStore::new_with_hook(paths.clone(), Some(hook), |_| {});
     let (mut app, _rx) = make_test_app_with_history(history);
 
-    app.thread = make_thread("gate", "Gate", "first");
+    app.thread.replace(make_thread("gate", "Gate", "first"));
     app.spawn_save_thread();
     tokio::task::spawn_blocking(move || entered_rx.recv_timeout(Duration::from_secs(5)).unwrap())
         .await
         .unwrap();
 
     // Queue final thread and input history while worker is blocked on gate.
-    app.thread = make_thread("final-chat", "Final", "last-msg");
+    app.thread
+        .replace(make_thread("final-chat", "Final", "last-msg"));
     app.config.persist_input_history = true;
     app.input.global_prompt_history = vec!["saved-prompt".into()];
     assert!(!paths.threads_dir.join("final-chat.json").exists());
@@ -201,7 +202,7 @@ async fn filesystem_error_on_save_is_reported_to_app() {
         let _ = err_tx.send(AppEvent::SaveError(msg));
     });
     let (mut app, _rx) = make_test_app_with_history(history);
-    app.thread = make_thread("err-chat", "Err", "hello");
+    app.thread.replace(make_thread("err-chat", "Err", "hello"));
     app.spawn_save_thread();
 
     let flush_res = app.history.flush().await;
@@ -224,7 +225,8 @@ async fn final_save_error_on_exit_is_not_swallowed() {
 
     let history = HistoryStore::new(paths, |_| {});
     let (mut app, _rx) = make_test_app_with_history(history);
-    app.thread = make_thread("exit-err", "Exit", "important");
+    app.thread
+        .replace(make_thread("exit-err", "Exit", "important"));
     app.config.persist_input_history = false;
 
     let res = app.shutdown_persistence().await;
@@ -245,7 +247,8 @@ async fn draw_error_before_exit_cancels_active_agent_and_persists_history() {
     let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
     app.agent.cancel_tx = Some(cancel_tx);
     app.agent.busy_label = Some("working".into());
-    app.thread = make_thread("draw-err-thread", "Draw Err", "saved message");
+    app.thread
+        .replace(make_thread("draw-err-thread", "Draw Err", "saved message"));
     app.config.persist_input_history = true;
     app.input.global_prompt_history = vec!["p1".into()];
     app.needs_redraw = true;
@@ -276,7 +279,8 @@ async fn draw_error_and_shutdown_save_error_preserve_both_errors() {
 
     let history = HistoryStore::new(paths, |_| {});
     let (mut app, rx) = make_test_app_with_history(history);
-    app.thread = make_thread("both-err", "Both Err", "important");
+    app.thread
+        .replace(make_thread("both-err", "Both Err", "important"));
     app.config.persist_input_history = false;
     app.needs_redraw = true;
 
@@ -309,7 +313,8 @@ async fn terminal_stream_error_cancels_and_persists_before_returning_error() {
     let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
     app.agent.cancel_tx = Some(cancel_tx);
     app.agent.busy_label = Some("working".into());
-    app.thread = make_thread("tty-err-thread", "TTY Err", "persisted");
+    app.thread
+        .replace(make_thread("tty-err-thread", "TTY Err", "persisted"));
     app.needs_redraw = false;
 
     let mut stream = futures::stream::iter([Err(std::io::Error::other("tty lost"))]);

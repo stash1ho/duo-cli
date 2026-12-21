@@ -48,6 +48,7 @@ fn empty_modals() -> ModalState {
         theme_picker: ThemePickerState::default(),
         settings_modal: SettingsModalState::default(),
         diff_modal: DiffModalState::default(),
+        diff_req_id: 0,
         keys_modal: KeysModalState::default(),
     }
 }
@@ -456,4 +457,77 @@ fn resize_event_and_mouse_scroll_click_drag_behavior() {
     }));
     assert!(app.selection.mouse.is_none());
     assert_eq!(app.notice.as_deref(), Some("Выделенный текст скопирован"));
+}
+
+#[test]
+fn tracked_thread_bumps_rev_and_feed_cache_tracks_toggles() {
+    use crate::types::{ChatMessage, MessageRole};
+    use ratatui::{backend::TestBackend, Terminal};
+
+    let mut app = make_test_app();
+    let r0 = app.thread.rev();
+    let _ = app.thread.title.len();
+    assert_eq!(app.thread.rev(), r0, "reads must not bump revision");
+
+    app.thread.messages.push(ChatMessage::basic(
+        MessageRole::Tool(AgentKind::Gemini),
+        "agy: read file.rs",
+    ));
+    let r1 = app.thread.rev();
+    assert!(r1 > r0, "messages.push must bump revision");
+
+    app.thread.title = "Updated title".into();
+    let r2 = app.thread.rev();
+    assert!(r2 > r1, "field mutation must bump revision");
+
+    let mut assistant = ChatMessage::basic(MessageRole::Assistant(AgentKind::Gemini), "hello");
+    assistant.response_secs = Some(2.5);
+    assistant.tokens_per_sec = Some(40.0);
+    app.thread.messages.push(assistant);
+    app.thread.replace(app.thread.clone());
+    assert!(app.thread.rev() > r2, "replace must bump revision");
+
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    let screen_text = |term: &Terminal<TestBackend>| -> String {
+        term.backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect()
+    };
+
+    app.draw_test_frame(&mut terminal).unwrap();
+    let before_mut = screen_text(&terminal);
+    assert!(before_mut.contains("hello"));
+
+    // Mutate message in place -> TrackedThread bumps rev -> frame reflects change.
+    app.thread.messages[1].content = "world_updated".into();
+    app.draw_test_frame(&mut terminal).unwrap();
+    let after_mut = screen_text(&terminal);
+    assert!(after_mut.contains("world_updated"));
+
+    // Toggle show_tool_details with unchanged thread_rev -> cache invalidates cleanly.
+    let rev_before_toggle = app.thread.rev();
+    app.show_tool_details = false;
+    app.draw_test_frame(&mut terminal).unwrap();
+    let collapsed = screen_text(&terminal);
+    app.show_tool_details = true;
+    app.draw_test_frame(&mut terminal).unwrap();
+    let expanded = screen_text(&terminal);
+    assert_eq!(app.thread.rev(), rev_before_toggle);
+    assert_ne!(collapsed, expanded, "show_tool_details toggle must redraw");
+
+    // Toggle show_response_stats with unchanged thread_rev -> cache invalidates cleanly.
+    app.config.show_response_stats = false;
+    app.draw_test_frame(&mut terminal).unwrap();
+    let no_stats = screen_text(&terminal);
+    app.config.show_response_stats = true;
+    app.draw_test_frame(&mut terminal).unwrap();
+    let with_stats = screen_text(&terminal);
+    assert_eq!(app.thread.rev(), rev_before_toggle);
+    assert_ne!(
+        no_stats, with_stats,
+        "show_response_stats toggle must redraw"
+    );
 }

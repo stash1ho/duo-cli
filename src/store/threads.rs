@@ -1,3 +1,4 @@
+use crate::platform::run_command_bounded;
 use crate::store::metadata::{chat_entry_key, load_chat_meta_from};
 use crate::store::native::{
     format_ts_local, native_agy_mtime, native_codex_mtime, parse_agy_conversations_table,
@@ -10,9 +11,10 @@ use crate::types::{ChatListEntry, DuoThread, ThreadKind};
 use chrono::Utc;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
-use tokio::process::Command;
+use std::time::Duration;
 
 pub(crate) struct ChatListLoad {
     pub(crate) items: Vec<ChatListEntry>,
@@ -179,12 +181,17 @@ pub(in crate::store) async fn list_all_chats_with_sources(
             HashMap::new()
         };
         // Native AGY conversations via `agy conversations list`
-        let mut agy_cmd = Command::new(agy_bin);
-        agy_cmd.args(["conversations", "list"]).kill_on_drop(true);
-        if let Ok(Ok(out)) =
-            tokio::time::timeout(std::time::Duration::from_secs(10), agy_cmd.output()).await
+        if let Ok(out) = run_command_bounded(
+            OsStr::new(agy_bin),
+            &["conversations", "list"],
+            None,
+            Duration::from_secs(10),
+            4 * 1024 * 1024,
+            true,
+        )
+        .await
         {
-            if out.status.success() {
+            if out.status.success() && !out.truncated {
                 let stdout = String::from_utf8_lossy(&out.stdout);
                 for mut item in parse_agy_conversations_table(&stdout) {
                     let Some(ref aid) = item.agy_id.clone() else {

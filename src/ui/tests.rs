@@ -142,6 +142,7 @@ fn with_view(
 ) {
     let view = UiView {
         thread,
+        thread_rev: None,
         mode: ChatMode::Gpt,
         bash_mode: false,
         orch_dir: OrchDirection::GeminiToGpt,

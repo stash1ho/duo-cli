@@ -16,7 +16,7 @@ impl App {
             } else if t.codex_session_id.is_some() && t.agy_session_id.is_none() {
                 self.mode = ChatMode::Gpt;
             }
-            self.thread = t;
+            self.thread.replace(t);
             self.skills = discover_local_skills(&self.thread.workspace);
             self.sync_history_from_thread();
             if synced {
@@ -32,7 +32,7 @@ impl App {
             t.agy_session_id = Some(id.to_string());
             t.last_synced_agy_idx = agy_msgs.len();
             t.messages = agy_msgs;
-            self.thread = t;
+            self.thread.replace(t);
             self.skills = discover_local_skills(&self.thread.workspace);
             self.mode = mode_override.unwrap_or(ChatMode::Gemini);
             self.sync_history_from_thread();
@@ -45,7 +45,7 @@ impl App {
             t.codex_session_id = Some(id.to_string());
             t.last_synced_codex_idx = codex_msgs.len();
             t.messages = codex_msgs;
-            self.thread = t;
+            self.thread.replace(t);
             self.skills = discover_local_skills(&self.thread.workspace);
             self.mode = mode_override.unwrap_or(ChatMode::Gpt);
             self.sync_history_from_thread();
@@ -73,7 +73,7 @@ impl App {
                 } else if t.codex_session_id.is_some() && t.agy_session_id.is_none() {
                     self.mode = ChatMode::Gpt;
                 }
-                self.thread = t;
+                self.thread.replace(t);
                 self.reload_project_config(false);
                 self.skills = discover_local_skills(&self.thread.workspace);
                 self.tasks.clear();
@@ -112,7 +112,7 @@ impl App {
             t.messages = msgs;
             self.mode = mode_override.unwrap_or(ChatMode::Gpt);
         }
-        self.thread = t;
+        self.thread.replace(t);
         self.reload_project_config(false);
         self.skills = discover_local_skills(&self.thread.workspace);
         self.tasks.clear();
@@ -137,7 +137,8 @@ impl App {
         if save_current {
             self.spawn_save_thread();
         }
-        self.thread = DuoThread::new(self.thread.workspace.clone());
+        self.thread
+            .replace(DuoThread::new(self.thread.workspace.clone()));
         self.set_bash_mode(false);
         self.modals.clear_overlays();
         self.input.pending_images.clear();

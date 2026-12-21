@@ -68,7 +68,7 @@ impl App {
                 let raw = cmd.strip_prefix(name).map(str::trim).unwrap_or("");
                 let forked = fork_thread(&self.thread, (!raw.is_empty()).then_some(raw));
                 let title = forked.title.clone();
-                self.thread = forked;
+                self.thread.replace(forked);
                 self.tasks.clear();
                 self.agent.queued_prompts.clear();
                 self.input.pending_images.clear();

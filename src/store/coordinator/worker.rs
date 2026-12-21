@@ -1,7 +1,8 @@
-use super::coalesce::coalesce_batch;
 #[cfg(test)]
 use super::commands::{op_label, TestHook};
-use super::commands::{CoordinatorShared, Envelope, FlushMode, HistoryCommand, StorePaths};
+use super::commands::{
+    CoalescedReceiver, CoordinatorShared, FlushMode, HistoryCommand, StorePaths,
+};
 use crate::store::history::save_input_history_to;
 use crate::store::metadata::{load_chat_meta_from, save_chat_meta_to};
 use crate::store::threads::{
@@ -10,7 +11,8 @@ use crate::store::threads::{
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
-use tokio::sync::{mpsc, oneshot};
+use std::sync::Arc;
+use tokio::sync::oneshot;
 
 struct RecordedError {
     msg: String,
@@ -94,32 +96,52 @@ pub(super) fn execute_sync_command(
 
     let mut errors = Vec::new();
     match cmd {
-        HistoryCommand::SaveThread(mut t) => {
+        HistoryCommand::SaveThread(t) => {
             if deleted_threads.contains(&t.id) {
                 return errors;
             }
             let key = format!("duo:{}", t.id);
+            let mut new_title: Option<String> = None;
+            let mut new_pinned: Option<bool> = None;
             match load_chat_meta_from(&paths.meta_path) {
                 Ok(meta) => {
                     if let Some(custom_title) = meta.custom_titles.get(&key) {
-                        if !custom_title.trim().is_empty() {
-                            t.title = custom_title.clone();
+                        if !custom_title.trim().is_empty() && custom_title != &t.title {
+                            new_title = Some(custom_title.clone());
                         }
                     }
-                    if let Some(&pin) = pin_overrides.get(&key) {
-                        t.pinned = pin;
-                    } else if meta.pinned.contains(&key) {
-                        t.pinned = true;
+                    let target_pin = pin_overrides
+                        .get(&key)
+                        .copied()
+                        .unwrap_or_else(|| meta.pinned.contains(&key));
+                    if target_pin && !t.pinned {
+                        new_pinned = Some(true);
+                    } else if pin_overrides.contains_key(&key) && target_pin != t.pinned {
+                        new_pinned = Some(target_pin);
                     }
                 }
                 Err(e) => {
                     errors.push(format!("{e}; исходный файл метаданных не перезаписан"));
                     if let Some(&pin) = pin_overrides.get(&key) {
-                        t.pinned = pin;
+                        if pin != t.pinned {
+                            new_pinned = Some(pin);
+                        }
                     }
                 }
             }
-            if let Err(e) = save_thread_to_dir(&paths.threads_dir, &t) {
+            let save_res = if new_title.is_some() || new_pinned.is_some() {
+                let mut owned = Arc::unwrap_or_clone(t);
+                if let Some(title) = new_title {
+                    owned.title = title;
+                }
+                if let Some(pin) = new_pinned {
+                    owned.pinned = pin;
+                }
+                save_thread_to_dir(&paths.threads_dir, &owned)
+            } else {
+                save_thread_to_dir(&paths.threads_dir, &t)
+            };
+            if let Err(e) = save_res {
                 errors.push(format!("Ошибка сохранения чата: {e}"));
             }
         }
@@ -263,16 +285,8 @@ pub(super) fn execute_sync_command(
     errors
 }
 
-pub(super) async fn run_history_worker(
-    mut rx: mpsc::UnboundedReceiver<Envelope>,
-    mut state: WorkerState,
-) {
-    while let Some(first) = rx.recv().await {
-        let mut raw = vec![first];
-        while let Ok(next) = rx.try_recv() {
-            raw.push(next);
-        }
-        let batch = coalesce_batch(raw);
+pub(super) async fn run_history_worker(mut rx: CoalescedReceiver, mut state: WorkerState) {
+    while let Some(batch) = rx.recv_batch().await {
         for env in batch {
             match env.cmd {
                 HistoryCommand::Flush { reply, mode } => {

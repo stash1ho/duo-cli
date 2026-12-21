@@ -3,6 +3,8 @@ mod backend;
 mod complete;
 mod config;
 mod orchestrator;
+#[cfg(test)]
+mod perf_bench;
 mod platform;
 mod quota;
 mod sanitize;

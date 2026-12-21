@@ -22,7 +22,7 @@ pub(super) fn load_duo_thread(
     for (seq, op) in pending_ops.iter().rev() {
         if let ReplayOp::SaveThread(ref t) = op {
             if t.id == id {
-                found_pending = Some((*seq, t.clone()));
+                found_pending = Some((*seq, (**t).clone()));
                 break;
             }
         }

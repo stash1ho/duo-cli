@@ -386,3 +386,49 @@ async fn queue_fifo_bash_and_alt_up_pop_behavior() {
     assert_eq!(app.agent.queued_prompts.len(), 1);
     assert_eq!(app.agent.queued_prompts[0].text, "second");
 }
+
+#[tokio::test]
+async fn run_loop_batches_queued_text_deltas_into_minimal_redraws() {
+    use crate::app::tests::fixtures::make_test_app_with_history;
+    use crate::store::{HistoryStore, StorePaths};
+    let dir = std::env::temp_dir().join(format!("duo-batch-test-{}", uuid::Uuid::new_v4()));
+    let (mut app, rx) =
+        make_test_app_with_history(HistoryStore::new_sync(StorePaths::in_dir(&dir)));
+    let turn_id = app.agent.next_turn_id();
+    app.agent.active_agent = Some(AgentKind::Gemini);
+    app.agent.busy_label = Some("Streaming".into());
+    app.thread.messages.push(ChatMessage {
+        id: "stream-msg".into(),
+        role: MessageRole::Assistant(AgentKind::Gemini),
+        content: String::new(),
+        ..ChatMessage::basic(MessageRole::Assistant(AgentKind::Gemini), "")
+    });
+    app.agent.streaming_msg_idx = Some(0);
+    app.needs_redraw = false;
+
+    let expected: String = (0..50).map(|i| format!("c{i:02} ")).collect();
+    for i in 0..50 {
+        app.tx
+            .send(AppEvent::SingleBackend(
+                turn_id,
+                AgentKind::Gemini,
+                BackendEvent::TextDelta(format!("c{i:02} ")),
+            ))
+            .unwrap();
+    }
+
+    let mut events = futures::stream::pending::<std::io::Result<crossterm::event::Event>>();
+    let mut draws = 0usize;
+    app.run_loop(rx, &mut events, |a| {
+        draws += 1;
+        if a.thread.messages[0].content.len() >= expected.len() {
+            a.should_quit = true;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    assert!(draws <= 2, "expected batched redraws <= 2, got {draws}");
+    assert_eq!(app.thread.messages[0].content, expected);
+}

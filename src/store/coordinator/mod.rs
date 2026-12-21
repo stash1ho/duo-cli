@@ -12,16 +12,19 @@ pub(crate) use commands::TestHook;
 
 use crate::types::{ChatListEntry, DuoThread};
 use coalesce::push_pending_op;
-use commands::{CoordinatorShared, Envelope, ErrorCallback, FlushMode, HistoryCommand, ReplayOp};
+use commands::{
+    coalesced_channel, CoalescedSender, CoordinatorShared, Envelope, ErrorCallback, FlushMode,
+    HistoryCommand, ReplayOp,
+};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 use worker::{run_history_worker, WorkerState};
 
 #[derive(Clone)]
 enum FlushTarget {
-    Worker(mpsc::UnboundedSender<Envelope>),
+    Worker(CoalescedSender),
     Sync,
 }
 
@@ -64,7 +67,7 @@ impl HistoryFlushHandle {
 /// Single coordinated persistence handle guaranteeing causal order for threads, metadata, and history.
 pub(crate) struct HistoryStore {
     shared: CoordinatorShared,
-    tx: Option<mpsc::UnboundedSender<Envelope>>,
+    tx: Option<CoalescedSender>,
     task: Option<tokio::task::JoinHandle<()>>,
     next_seq: u64,
     pending_ops: VecDeque<(u64, ReplayOp)>,
@@ -117,7 +120,7 @@ impl HistoryStore {
         };
         let (tx, task) = if spawn_worker {
             if let Ok(rt) = tokio::runtime::Handle::try_current() {
-                let (stx, srx) = mpsc::unbounded_channel();
+                let (stx, srx) = coalesced_channel();
                 let worker_state = WorkerState::new(shared.clone(), 1);
                 let task = rt.spawn(run_history_worker(srx, worker_state));
                 (Some(stx), Some(task))
@@ -222,7 +225,7 @@ impl HistoryStore {
     }
 
     pub(crate) fn save_thread(&mut self, thread: DuoThread) -> Result<(), String> {
-        self.submit(ReplayOp::SaveThread(thread))
+        self.submit(ReplayOp::SaveThread(Arc::new(thread)))
     }
 
     pub(crate) fn delete_chat(
@@ -411,6 +414,11 @@ impl HistoryStore {
             task.abort();
             let _ = task.await;
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_channel_len_for_test(&self) -> usize {
+        self.tx.as_ref().map_or(0, |tx| tx.len())
     }
 
     #[cfg(test)]

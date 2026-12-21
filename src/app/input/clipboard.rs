@@ -1,5 +1,8 @@
 use crate::app::state::{App, AppEvent};
-use crate::platform::{read_clipboard_image, read_clipboard_text, write_clipboard_text};
+use crate::platform::{
+    read_clipboard_image, read_clipboard_image_async, read_clipboard_text,
+    read_clipboard_text_async, write_clipboard_text,
+};
 use crate::types::MessageRole;
 use std::fs;
 use std::path::PathBuf;
@@ -8,9 +11,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 impl App {
     pub(in crate::app) fn copy_text_to_clipboard(&mut self, text: String, notice: &str) {
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
-            rt.spawn(async move {
+            let handle = rt.spawn(async move {
                 write_clipboard_text(&text).await;
             });
+            self.track_bg_task(handle);
         }
         self.set_notice(notice);
     }
@@ -44,18 +48,15 @@ impl App {
         };
         self.set_notice("Читаю буфер...");
         let tx = self.tx.clone();
-        handle.spawn(async move {
-            let (image, text) = tokio::task::spawn_blocking(|| {
-                if let Some(img) = read_clipboard_image() {
-                    (Some(img), None)
-                } else {
-                    (None, read_clipboard_text())
-                }
-            })
-            .await
-            .unwrap_or((None, None));
+        let task = handle.spawn(async move {
+            let (image, text) = if let Some(img) = read_clipboard_image_async().await {
+                (Some(img), None)
+            } else {
+                (None, read_clipboard_text_async().await)
+            };
             let _ = tx.send(AppEvent::ClipboardPasted { image, text });
         });
+        self.track_bg_task(task);
     }
 
     pub(in crate::app) fn apply_clipboard_paste(
