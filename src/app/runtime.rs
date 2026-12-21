@@ -1,21 +1,56 @@
 use crate::app::state::{App, AppEvent};
 use crate::quota::{fetch_agy_usage, load_disk_quotas};
 use crate::store::is_empty_thread;
-use crossterm::event::EventStream;
-use futures::StreamExt;
+use crossterm::event::{Event, EventStream};
+use futures::{Stream, StreamExt};
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 use std::io::Stdout;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+fn combine_exit_errors(
+    runtime_err: Option<std::io::Error>,
+    shutdown_res: Result<(), Vec<String>>,
+) -> std::io::Result<()> {
+    match (runtime_err, shutdown_res) {
+        (None, Ok(())) => Ok(()),
+        (Some(err), Ok(())) => Err(err),
+        (None, Err(errs)) => Err(std::io::Error::other(format!(
+            "Ошибки сохранения при выходе:\n- {}",
+            errs.join("\n- ")
+        ))),
+        (Some(err), Err(errs)) => Err(std::io::Error::new(
+            err.kind(),
+            format!(
+                "Ошибка терминала/отрисовки: {err}\nОшибки сохранения при выходе:\n- {}",
+                errs.join("\n- ")
+            ),
+        )),
+    }
+}
+
 impl App {
     pub async fn run(
         &mut self,
         terminal: &mut Terminal<CrosstermBackend<Stdout>>,
-        mut rx: mpsc::UnboundedReceiver<AppEvent>,
+        rx: mpsc::UnboundedReceiver<AppEvent>,
     ) -> std::io::Result<()> {
         let mut events = EventStream::new();
+        self.run_loop(rx, &mut events, |app| app.draw(terminal))
+            .await
+    }
+
+    pub(in crate::app) async fn run_loop<S, F>(
+        &mut self,
+        mut rx: mpsc::UnboundedReceiver<AppEvent>,
+        events: &mut S,
+        mut draw_fn: F,
+    ) -> std::io::Result<()>
+    where
+        S: Stream<Item = std::io::Result<Event>> + Unpin,
+        F: FnMut(&mut Self) -> std::io::Result<()>,
+    {
         let mut ticker = tokio::time::interval(Duration::from_millis(120));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut scroll_ticker = tokio::time::interval(Duration::from_millis(16));
@@ -23,10 +58,14 @@ impl App {
         let mut spinner_ticker = tokio::time::interval(Duration::from_millis(45));
         spinner_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut tick_count: usize = 0;
+        let mut runtime_err: Option<std::io::Error> = None;
 
         loop {
             if self.needs_redraw {
-                self.draw(terminal)?;
+                if let Err(err) = draw_fn(self) {
+                    runtime_err = Some(err);
+                    break;
+                }
                 self.needs_redraw = false;
             }
 
@@ -62,20 +101,19 @@ impl App {
                 maybe_term = events.next() => {
                     match maybe_term {
                         Some(Ok(ev)) => self.handle_term_event(ev),
-                        Some(Err(_)) | None => break,
+                        Some(Err(err)) => {
+                            runtime_err = Some(err);
+                            break;
+                        }
+                        None => break,
                     }
                 }
             }
         }
 
         self.cancel_active();
-        if let Err(errs) = self.shutdown_persistence().await {
-            return Err(std::io::Error::other(format!(
-                "Ошибки сохранения при выходе:\n- {}",
-                errs.join("\n- ")
-            )));
-        }
-        Ok(())
+        let shutdown_res = self.shutdown_persistence().await;
+        combine_exit_errors(runtime_err, shutdown_res)
     }
 
     pub(in crate::app) async fn shutdown_persistence(&mut self) -> Result<(), Vec<String>> {

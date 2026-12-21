@@ -1,7 +1,9 @@
 use crate::store::export::export_thread_to_markdown;
 use crate::store::history::{load_input_history_from, save_input_history_to};
 use crate::store::merge::merge_native_messages;
-use crate::store::metadata::{load_chat_meta_from, save_chat_meta_to, ChatMetaStore};
+use crate::store::metadata::{
+    load_chat_meta_from, save_chat_meta_to, ChatMetaLoadError, ChatMetaStore,
+};
 use crate::store::models::{
     is_agy_orchestrator_model, parse_agy_models_output, resolve_agy_orchestrator_acp_id,
     AGY_ORCHESTRATOR_MODEL_ID,
@@ -260,7 +262,7 @@ fn test_chat_meta_export_and_fork() {
     meta.custom_titles
         .insert("duo:1".to_string(), "Переименованный чат".to_string());
     save_chat_meta_to(&meta_path, &meta).unwrap();
-    let loaded = load_chat_meta_from(&meta_path);
+    let loaded = load_chat_meta_from(&meta_path).unwrap();
     assert!(loaded.pinned.contains("duo:1"));
     assert_eq!(
         loaded.custom_titles.get("duo:1").map(String::as_str),
@@ -364,8 +366,8 @@ fn corrupt_history_and_meta_json_return_defaults() {
     assert!(hist.bash.is_empty());
 
     let meta = load_chat_meta_from(&meta_path);
-    assert!(meta.pinned.is_empty());
-    assert!(meta.custom_titles.is_empty());
+    assert!(matches!(meta, Err(ChatMetaLoadError::Corrupt { .. })));
+    assert_eq!(fs::read_to_string(&meta_path).unwrap(), "not-an-object");
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -490,7 +492,7 @@ mod coordinator_tests {
         // While save:a v1 is in-flight, queue v2, delete, and a stale v1 save.
         store.save_thread(mk_thread("a", "A", "v2", true)).unwrap();
         store
-            .delete_chat("duo:a".into(), Some("a".into()), false)
+            .delete_chat("duo:a".into(), Some("a".into()), None, None)
             .unwrap();
         store
             .save_thread(mk_thread("a", "A", "stale", true))
@@ -501,7 +503,7 @@ mod coordinator_tests {
 
         assert!(!paths.threads_dir.join("a.json").exists());
         assert!(store.load_duo_thread("a").is_none());
-        let meta = load_chat_meta_from(&paths.meta_path);
+        let meta = load_chat_meta_from(&paths.meta_path).unwrap();
         assert!(!meta.pinned.contains("duo:a"));
         assert!(!meta.custom_titles.contains_key("duo:a"));
         store.shutdown().await.unwrap();
@@ -528,7 +530,7 @@ mod coordinator_tests {
         let disk = load_duo_thread_from(&paths.threads_dir, "a").unwrap();
         assert_eq!(disk.title, "New Title");
         assert_eq!(disk.messages[0].content, "m2");
-        let meta = load_chat_meta_from(&paths.meta_path);
+        let meta = load_chat_meta_from(&paths.meta_path).unwrap();
         assert_eq!(
             meta.custom_titles.get("duo:a").map(String::as_str),
             Some("New Title")
@@ -556,6 +558,7 @@ mod coordinator_tests {
                 .pinned
         );
         assert!(load_chat_meta_from(&paths.meta_path)
+            .unwrap()
             .pinned
             .contains("duo:a"));
 
@@ -572,6 +575,7 @@ mod coordinator_tests {
                 .pinned
         );
         assert!(!load_chat_meta_from(&paths.meta_path)
+            .unwrap()
             .pinned
             .contains("duo:a"));
         assert!(!store.load_duo_thread("a").unwrap().pinned);
@@ -601,7 +605,7 @@ mod coordinator_tests {
             .set_pinned("duo:c4".into(), Some("c4".into()), true)
             .unwrap();
         store
-            .delete_chat("duo:c1".into(), Some("c1".into()), false)
+            .delete_chat("duo:c1".into(), Some("c1".into()), None, None)
             .unwrap();
         store.flush().await.unwrap();
 

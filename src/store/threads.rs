@@ -5,21 +5,23 @@ use crate::store::native::{
 use crate::store::workspaces::{
     format_rfc3339_local, load_agy_workspaces, load_codex_workspaces, normalize_workspace_path,
 };
-use crate::store::{write_file_atomic, StorePaths};
+use crate::store::{remove_file_if_exists, write_file_atomic, StorePaths};
 use crate::types::{ChatListEntry, DuoThread, ThreadKind};
 use chrono::Utc;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use tokio::process::Command;
 
+pub(crate) struct ChatListLoad {
+    pub(crate) items: Vec<ChatListEntry>,
+    pub(crate) warning: Option<String>,
+}
+
 pub(super) fn delete_duo_thread_in(dir: &Path, thread_id: &str) -> std::io::Result<()> {
     let path = dir.join(format!("{thread_id}.json"));
-    if path.exists() {
-        fs::remove_file(path)?;
-    }
-    Ok(())
+    remove_file_if_exists(&path)
 }
 
 pub(crate) fn fork_thread(src: &DuoThread, custom_title: Option<&str>) -> DuoThread {
@@ -52,10 +54,7 @@ pub(crate) fn is_empty_thread(thread: &DuoThread) -> bool {
 pub(super) fn save_thread_to_dir(dir: &Path, thread: &DuoThread) -> std::io::Result<()> {
     let path = dir.join(format!("{}.json", thread.id));
     if is_empty_thread(thread) {
-        if path.exists() {
-            fs::remove_file(&path)?;
-        }
-        return Ok(());
+        return remove_file_if_exists(&path);
     }
     let json = serde_json::to_string_pretty(thread).map_err(std::io::Error::other)?;
     write_file_atomic(&path, json.as_bytes())
@@ -65,6 +64,41 @@ pub(super) fn load_duo_thread_from(dir: &Path, id: &str) -> Option<DuoThread> {
     let path = dir.join(format!("{id}.json"));
     let raw = fs::read_to_string(path).ok()?;
     serde_json::from_str::<DuoThread>(&raw).ok()
+}
+
+/// Read-only scan returning external `(agy_session_ids, codex_session_ids)` still referenced
+/// by non-empty duo threads not listed in `exclude_ids`.
+pub(super) fn collect_referenced_external_sessions(
+    dir: &Path,
+    exclude_ids: &HashSet<String>,
+) -> (HashSet<String>, HashSet<String>) {
+    let mut agy_ids = HashSet::new();
+    let mut codex_ids = HashSet::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return (agy_ids, codex_ids);
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&p) else {
+            continue;
+        };
+        let Ok(t) = serde_json::from_str::<DuoThread>(&raw) else {
+            continue;
+        };
+        if exclude_ids.contains(&t.id) || is_empty_thread(&t) {
+            continue;
+        }
+        if let Some(aid) = t.agy_session_id {
+            agy_ids.insert(aid);
+        }
+        if let Some(cid) = t.codex_session_id {
+            codex_ids.insert(cid);
+        }
+    }
+    (agy_ids, codex_ids)
 }
 
 fn list_duo_threads_in(dir: &Path) -> Vec<DuoThread> {
@@ -90,24 +124,38 @@ fn list_duo_threads_in(dir: &Path) -> Vec<DuoThread> {
 }
 
 /// Merge duo threads with native `agy` and `codex` local conversations.
-pub(crate) async fn list_all_chats_in(paths: &StorePaths, agy_bin: &str) -> Vec<ChatListEntry> {
+pub(crate) async fn list_all_chats_in(paths: &StorePaths, agy_bin: &str) -> ChatListLoad {
+    let codex_index = dirs::home_dir().map(|h| h.join(".codex/session_index.jsonl"));
+    list_all_chats_with_sources(paths, Some(agy_bin), codex_index.as_deref(), true).await
+}
+
+pub(in crate::store) async fn list_all_chats_with_sources(
+    paths: &StorePaths,
+    agy_bin: Option<&str>,
+    codex_index_path: Option<&Path>,
+    include_host_workspaces: bool,
+) -> ChatListLoad {
     let mut entries = Vec::new();
-    let mut linked_agy: HashMap<String, usize> = HashMap::new();
-    let mut linked_codex: HashMap<String, usize> = HashMap::new();
+    let mut linked_agy: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut linked_codex: HashMap<String, Vec<usize>> = HashMap::new();
 
     for t in list_duo_threads_in(&paths.threads_dir) {
         let idx = entries.len();
         let mut eff_ts = t.updated_at.timestamp();
         if let Some(ref a) = t.agy_session_id {
-            linked_agy.insert(a.clone(), idx);
-            if let Some(mt) = native_agy_mtime(a) {
-                eff_ts = eff_ts.max(mt.timestamp());
+            linked_agy.entry(a.clone()).or_default().push(idx);
+            if include_host_workspaces {
+                if let Some(mt) = native_agy_mtime(a) {
+                    eff_ts = eff_ts.max(mt.timestamp());
+                }
             }
         }
         if let Some(ref c) = t.codex_session_id {
-            linked_codex.insert(c.clone(), idx);
-            if let Some(mt) = native_codex_mtime(c) {
-                eff_ts = eff_ts.max(mt.timestamp());
+            linked_codex.entry(c.clone()).or_default().push(idx);
+            if include_host_workspaces {
+                if let Some(mt) = native_codex_mtime(c) {
+                    eff_ts = eff_ts.max(mt.timestamp());
+                }
             }
         }
         entries.push(ChatListEntry {
@@ -124,59 +172,73 @@ pub(crate) async fn list_all_chats_in(paths: &StorePaths, agy_bin: &str) -> Vec<
         });
     }
 
-    let agy_workspaces = load_agy_workspaces();
-    // Native AGY conversations via `agy conversations list`
-    let mut agy_cmd = Command::new(agy_bin);
-    agy_cmd.args(["conversations", "list"]).kill_on_drop(true);
-    if let Ok(Ok(out)) =
-        tokio::time::timeout(std::time::Duration::from_secs(10), agy_cmd.output()).await
-    {
-        if out.status.success() {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            for mut item in parse_agy_conversations_table(&stdout) {
-                let Some(ref aid) = item.agy_id.clone() else {
-                    item.kind = ThreadKind::Agy;
-                    entries.push(item);
-                    continue;
-                };
-                let eff_ts = item
-                    .sort_ts
-                    .max(native_agy_mtime(aid).map(|d| d.timestamp()).unwrap_or(0));
-                if eff_ts > item.sort_ts {
-                    item.sort_ts = eff_ts;
-                    item.updated_at = format_ts_local(eff_ts, Utc::now());
-                }
-                if let Some(&idx) = linked_agy.get(aid) {
-                    if eff_ts > entries[idx].sort_ts {
-                        entries[idx].sort_ts = eff_ts;
-                        entries[idx].updated_at = item.updated_at.clone();
+    if let Some(agy_bin) = agy_bin {
+        let agy_workspaces = if include_host_workspaces {
+            load_agy_workspaces()
+        } else {
+            HashMap::new()
+        };
+        // Native AGY conversations via `agy conversations list`
+        let mut agy_cmd = Command::new(agy_bin);
+        agy_cmd.args(["conversations", "list"]).kill_on_drop(true);
+        if let Ok(Ok(out)) =
+            tokio::time::timeout(std::time::Duration::from_secs(10), agy_cmd.output()).await
+        {
+            if out.status.success() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                for mut item in parse_agy_conversations_table(&stdout) {
+                    let Some(ref aid) = item.agy_id.clone() else {
+                        item.kind = ThreadKind::Agy;
+                        entries.push(item);
+                        continue;
+                    };
+                    let host_mtime = if include_host_workspaces {
+                        native_agy_mtime(aid).map(|d| d.timestamp()).unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    let eff_ts = item.sort_ts.max(host_mtime);
+                    if eff_ts > item.sort_ts {
+                        item.sort_ts = eff_ts;
+                        item.updated_at = format_ts_local(eff_ts, Utc::now());
                     }
-                    if let Some(ws_list) = agy_workspaces.get(aid) {
-                        for ws in ws_list {
-                            let norm = normalize_workspace_path(ws);
-                            if !entries[idx].workspaces.contains(&norm) {
-                                entries[idx].workspaces.push(norm);
+                    if let Some(indices) = linked_agy.get(aid) {
+                        for &idx in indices {
+                            if eff_ts > entries[idx].sort_ts {
+                                entries[idx].sort_ts = eff_ts;
+                                entries[idx].updated_at = item.updated_at.clone();
+                            }
+                            if let Some(ws_list) = agy_workspaces.get(aid) {
+                                for ws in ws_list {
+                                    let norm = normalize_workspace_path(ws);
+                                    if !entries[idx].workspaces.contains(&norm) {
+                                        entries[idx].workspaces.push(norm);
+                                    }
+                                }
+                            }
+                            if entries[idx].title == "Новый чат" && !item.title.is_empty() {
+                                entries[idx].title = item.title.clone();
                             }
                         }
+                        continue;
                     }
-                    if entries[idx].title == "Новый чат" && !item.title.is_empty() {
-                        entries[idx].title = item.title;
+                    if let Some(ws) = agy_workspaces.get(aid) {
+                        item.workspaces = ws.clone();
                     }
-                    continue;
+                    item.kind = ThreadKind::Agy;
+                    entries.push(item);
                 }
-                if let Some(ws) = agy_workspaces.get(aid) {
-                    item.workspaces = ws.clone();
-                }
-                item.kind = ThreadKind::Agy;
-                entries.push(item);
             }
         }
     }
 
-    let codex_workspaces = load_codex_workspaces();
-    // Native Codex sessions via `~/.codex/session_index.jsonl`
-    if let Some(home) = dirs::home_dir() {
-        let index_path = home.join(".codex/session_index.jsonl");
+    if let Some(index_path) = codex_index_path {
+        let codex_workspaces = if include_host_workspaces {
+            load_codex_workspaces()
+        } else {
+            HashMap::new()
+        };
+        // Native Codex sessions via `session_index.jsonl`
         if let Ok(raw) = fs::read_to_string(index_path) {
             for line in raw.lines() {
                 let Ok(v) = serde_json::from_str::<Value>(line) else {
@@ -192,26 +254,32 @@ pub(crate) async fn list_all_chats_in(paths: &StorePaths, agy_bin: &str) -> Vec<
                     .to_string();
                 let updated_raw = v.get("updated_at").and_then(|s| s.as_str()).unwrap_or("");
                 let (sort_ts, updated_fmt) = format_rfc3339_local(updated_raw);
-                let eff_ts =
-                    sort_ts.max(native_codex_mtime(id).map(|d| d.timestamp()).unwrap_or(0));
+                let host_mtime = if include_host_workspaces {
+                    native_codex_mtime(id).map(|d| d.timestamp()).unwrap_or(0)
+                } else {
+                    0
+                };
+                let eff_ts = sort_ts.max(host_mtime);
                 let eff_fmt = if eff_ts > sort_ts {
                     format_ts_local(eff_ts, Utc::now())
                 } else {
                     updated_fmt
                 };
-                if let Some(&idx) = linked_codex.get(id) {
-                    if eff_ts > entries[idx].sort_ts {
-                        entries[idx].sort_ts = eff_ts;
-                        entries[idx].updated_at = eff_fmt;
-                    }
-                    if let Some(ws) = codex_workspaces.get(id) {
-                        let norm = normalize_workspace_path(ws);
-                        if !entries[idx].workspaces.contains(&norm) {
-                            entries[idx].workspaces.push(norm);
+                if let Some(indices) = linked_codex.get(id) {
+                    for &idx in indices {
+                        if eff_ts > entries[idx].sort_ts {
+                            entries[idx].sort_ts = eff_ts;
+                            entries[idx].updated_at = eff_fmt.clone();
                         }
-                    }
-                    if entries[idx].title == "Новый чат" && !title.is_empty() {
-                        entries[idx].title = title;
+                        if let Some(ws) = codex_workspaces.get(id) {
+                            let norm = normalize_workspace_path(ws);
+                            if !entries[idx].workspaces.contains(&norm) {
+                                entries[idx].workspaces.push(norm);
+                            }
+                        }
+                        if entries[idx].title == "Новый чат" && !title.is_empty() {
+                            entries[idx].title = title.clone();
+                        }
                     }
                     continue;
                 }
@@ -235,27 +303,35 @@ pub(crate) async fn list_all_chats_in(paths: &StorePaths, agy_bin: &str) -> Vec<
         }
     }
 
-    let meta = load_chat_meta_from(&paths.meta_path);
-    entries.retain(|e| {
-        let key = chat_entry_key(e);
-        !meta.hidden.contains(&key)
-    });
-    for e in &mut entries {
-        let key = chat_entry_key(e);
-        if meta.pinned.contains(&key) {
-            e.pinned = true;
-        }
-        if let Some(custom) = meta.custom_titles.get(&key) {
-            if !custom.trim().is_empty() {
-                e.title = custom.clone();
+    let warning = match load_chat_meta_from(&paths.meta_path) {
+        Ok(meta) => {
+            entries.retain(|e| {
+                let key = chat_entry_key(e);
+                !meta.hidden.contains(&key)
+            });
+            for e in &mut entries {
+                let key = chat_entry_key(e);
+                if meta.pinned.contains(&key) {
+                    e.pinned = true;
+                }
+                if let Some(custom) = meta.custom_titles.get(&key) {
+                    if !custom.trim().is_empty() {
+                        e.title = custom.clone();
+                    }
+                }
             }
+            None
         }
-    }
+        Err(e) => Some(format!("{e}; исходный файл сохранён без изменений")),
+    };
 
     entries.sort_by(|a, b| {
         b.pinned
             .cmp(&a.pinned)
             .then_with(|| b.sort_ts.cmp(&a.sort_ts))
     });
-    entries
+    ChatListLoad {
+        items: entries,
+        warning,
+    }
 }

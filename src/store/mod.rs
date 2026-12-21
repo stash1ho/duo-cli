@@ -46,3 +46,12 @@ pub(super) fn write_file_atomic(path: &Path, body: &[u8]) -> std::io::Result<()>
     }
     Ok(())
 }
+
+/// Remove `path` treating `NotFound` as success while propagating all other I/O errors.
+pub(super) fn remove_file_if_exists(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}

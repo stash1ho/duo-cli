@@ -234,3 +234,170 @@ async fn final_save_error_on_exit_is_not_swallowed() {
         "unexpected errors: {errs:?}"
     );
 }
+
+#[tokio::test]
+async fn draw_error_before_exit_cancels_active_agent_and_persists_history() {
+    let root = make_temp_root("duo-app-draw-err");
+    let paths = StorePaths::in_dir(&root.0);
+    let history = HistoryStore::new(paths.clone(), |_| {});
+    let (mut app, rx) = make_test_app_with_history(history);
+
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+    app.agent.cancel_tx = Some(cancel_tx);
+    app.agent.busy_label = Some("working".into());
+    app.thread = make_thread("draw-err-thread", "Draw Err", "saved message");
+    app.config.persist_input_history = true;
+    app.input.global_prompt_history = vec!["p1".into()];
+    app.needs_redraw = true;
+
+    let mut pending = futures::stream::pending();
+    let err = app
+        .run_loop(rx, &mut pending, |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "draw boom",
+            ))
+        })
+        .await
+        .expect_err("expected draw error");
+
+    assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+    assert!(err.to_string().contains("draw boom"));
+    assert!(*cancel_rx.borrow());
+    assert!(paths.threads_dir.join("draw-err-thread.json").exists());
+    assert!(paths.history_path.exists());
+}
+
+#[tokio::test]
+async fn draw_error_and_shutdown_save_error_preserve_both_errors() {
+    let root = make_temp_root("duo-app-draw-and-save-err");
+    let paths = StorePaths::in_dir(&root.0);
+    fs::write(&paths.threads_dir, b"not-a-dir").unwrap();
+
+    let history = HistoryStore::new(paths, |_| {});
+    let (mut app, rx) = make_test_app_with_history(history);
+    app.thread = make_thread("both-err", "Both Err", "important");
+    app.config.persist_input_history = false;
+    app.needs_redraw = true;
+
+    let mut pending = futures::stream::pending();
+    let err = app
+        .run_loop(rx, &mut pending, |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "draw boom",
+            ))
+        })
+        .await
+        .expect_err("expected combined draw and save error");
+
+    let msg = err.to_string();
+    assert!(msg.contains("draw boom"), "missing draw error in: {msg}");
+    assert!(
+        msg.contains("Ошибка сохранения"),
+        "missing save error in: {msg}"
+    );
+}
+
+#[tokio::test]
+async fn terminal_stream_error_cancels_and_persists_before_returning_error() {
+    let root = make_temp_root("duo-app-stream-err");
+    let paths = StorePaths::in_dir(&root.0);
+    let history = HistoryStore::new(paths.clone(), |_| {});
+    let (mut app, rx) = make_test_app_with_history(history);
+
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+    app.agent.cancel_tx = Some(cancel_tx);
+    app.agent.busy_label = Some("working".into());
+    app.thread = make_thread("tty-err-thread", "TTY Err", "persisted");
+    app.needs_redraw = false;
+
+    let mut stream = futures::stream::iter([Err(std::io::Error::other("tty lost"))]);
+    let err = app
+        .run_loop(rx, &mut stream, |_| Ok(()))
+        .await
+        .expect_err("expected terminal stream error");
+
+    assert!(err.to_string().contains("tty lost"));
+    assert!(*cancel_rx.borrow());
+    assert!(paths.threads_dir.join("tty-err-thread.json").exists());
+}
+
+#[tokio::test]
+async fn open_chat_list_reports_flush_and_corrupt_meta_errors_as_app_events() {
+    // (a) Corrupt chat_meta.json surfaces warning via SaveError after ChatsLoaded.
+    let root = make_temp_root("duo-app-open-list-corrupt");
+    let paths = StorePaths::in_dir(&root.0);
+    fs::write(&paths.meta_path, b"{corrupt").unwrap();
+
+    let history = HistoryStore::new(paths, |_| {});
+    let (mut app, mut rx) = make_test_app_with_history(history);
+    app.config.agy_bin = "/nonexistent/agy-bin".into();
+    app.config.persist_input_history = false;
+
+    app.open_chat_list();
+
+    let mut saw_loaded = false;
+    let mut saw_save_error = false;
+    while !(saw_loaded && saw_save_error) {
+        let ev = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("timed out waiting for chat list events")
+            .expect("event channel closed");
+        match &ev {
+            AppEvent::ChatsLoaded(_) => saw_loaded = true,
+            AppEvent::SaveError(_) => saw_save_error = true,
+            _ => {}
+        }
+        app.handle_app_event(ev);
+    }
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("повреждён")),
+        "unexpected notice: {:?}",
+        app.notice.as_deref()
+    );
+    app.shutdown_persistence().await.unwrap();
+
+    // (b) Flush failure before listing surfaces as AppEvent::SaveError.
+    let root_b = make_temp_root("duo-app-open-list-flush-err");
+    let paths_b = StorePaths::in_dir(&root_b.0);
+    fs::write(&paths_b.threads_dir, b"not-a-dir").unwrap();
+
+    let history_b = HistoryStore::new(paths_b, |_| {});
+    let (mut app_b, mut rx_b) = make_test_app_with_history(history_b);
+    app_b.config.agy_bin = "/nonexistent/agy-bin".into();
+    app_b.config.persist_input_history = false;
+    app_b
+        .history
+        .save_thread(make_thread("bad-save", "Bad", "msg"))
+        .unwrap();
+
+    app_b.open_chat_list();
+
+    let mut saw_loaded_b = false;
+    let mut flush_err_msg = None;
+    while !(saw_loaded_b && flush_err_msg.is_some()) {
+        let ev = tokio::time::timeout(Duration::from_secs(5), rx_b.recv())
+            .await
+            .expect("timed out waiting for flush error event")
+            .expect("event channel closed");
+        match &ev {
+            AppEvent::ChatsLoaded(_) => saw_loaded_b = true,
+            AppEvent::SaveError(msg) => flush_err_msg = Some(msg.clone()),
+            _ => {}
+        }
+        app_b.handle_app_event(ev);
+    }
+    let err_msg = flush_err_msg.expect("expected flush SaveError");
+    assert!(
+        err_msg.contains("Ошибка сохранения"),
+        "unexpected flush SaveError: {err_msg}"
+    );
+    assert!(app_b
+        .notice
+        .as_deref()
+        .is_some_and(|n| n.contains("Ошибка сохранения")));
+    let _ = app_b.shutdown_persistence().await;
+}

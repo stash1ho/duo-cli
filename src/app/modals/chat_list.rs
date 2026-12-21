@@ -61,15 +61,13 @@ impl App {
                     if let Some(entry) = self.modals.chat_list.current_selection() {
                         let key = chat_entry_key(&entry);
                         let old_title = entry.title.clone();
-                        let hide_in_meta = entry.duo_thread_id.is_none()
-                            || entry.agy_id.is_some()
-                            || entry.codex_id.is_some();
                         let was_active =
                             entry.duo_thread_id.as_deref() == Some(self.thread.id.as_str());
                         let del_res = self.history.delete_chat(
                             key.clone(),
                             entry.duo_thread_id.clone(),
-                            hide_in_meta,
+                            entry.agy_id.clone(),
+                            entry.codex_id.clone(),
                         );
                         self.modals
                             .chat_list
@@ -216,9 +214,15 @@ impl App {
         let paths = self.history.paths().clone();
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(async move {
-                flush_handle.flush().await;
-                let items = list_all_chats_in(&paths, &agy_bin).await;
-                let _ = tx.send(AppEvent::ChatsLoaded(items));
+                let flush_res = flush_handle.flush().await;
+                let loaded = list_all_chats_in(&paths, &agy_bin).await;
+                let _ = tx.send(AppEvent::ChatsLoaded(loaded.items));
+                if let Err(errs) = flush_res {
+                    let _ = tx.send(AppEvent::SaveError(errs.join("; ")));
+                }
+                if let Some(warning) = loaded.warning {
+                    let _ = tx.send(AppEvent::SaveError(warning));
+                }
             });
         }
     }

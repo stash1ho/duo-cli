@@ -60,7 +60,7 @@ flowchart TD
 | `backend/mod.rs`, `backend/bash.rs` | Общий вход для агентов, сборка handoff, отдельный запуск shell |
 | `backend/agy/`, `backend/codex/`, `backend/shared/rpc.rs` | Протоколы, настройка сессии, поток, разрешения; общий запуск процесса, чтение/запись RPC, ожидание ответа UI и сбор stderr |
 | `orchestrator/` | Разбор делегации, роли, выполнение фаз и цикл ревью |
-| `store/`, `config/`, `theme.rs` | Единый координатор сохранения истории (`coordinator.rs`), потоки, метаданные, модели, пути, настройки и тема |
+| `store/`, `config/`, `theme.rs` | Координатор сохранения истории (`store/coordinator/{mod,commands,coalesce,worker,recovery,reconcile}.rs`), потоки, метаданные (`ChatMetaLoadError`), модели, пути, настройки и тема |
 | `types.rs`, `quota.rs`, `sanitize/` | Общие типы, квоты и очистка собранного текста |
 
 ## Сообщение и ответ
@@ -80,7 +80,7 @@ flowchart TD
 ## Данные и инварианты
 
 - В каталоге конфигурации ОС используются `duo/config.toml` и `duo/theme.toml`. Проектные переопределения ищутся в `.duo.toml` от рабочего каталога вверх.
-- В локальном каталоге данных ОС лежат `duo/history.json`, `duo/chat_meta.json` и `duo/threads/<id>.json`. Все записи атомарны (`.<name>.<uuid>.tmp` с очисткой при ошибке) и сериализуются через `store::HistoryStore` (единый фоновый обработчик с причинным объединением, tombstone удалений, согласованием `title`/`pinned`, чтением несохранённых правок, барьерами `Flush`/`Shutdown` и резервным восстановлением при сбое воркера). Экспорт Markdown отделён от сериализации потоков.
+- В локальном каталоге данных ОС лежат `duo/history.json`, `duo/chat_meta.json` и `duo/threads/<id>.json`. Все записи атомарны (`.<name>.<uuid>.tmp` с очисткой при ошибке), а удаление использует `remove_file_if_exists` (отделяя `NotFound` от остальных ошибок I/O без проверки `Path::exists()`). Операции сериализуются через `store::HistoryStore` (`store/coordinator/`): `commands.rs` (типы команд, `StorePaths`, `FlushMode`, `CoordinatorShared`), `coalesce.rs` (причинное объединение и перенос `agy_id`/`codex_id`), `worker.rs` (фоновый обработчик, скрытие unreferenced внешних сессий при удалении Duo-чата, `FlushMode::{Barrier, Acknowledge}`), `recovery.rs` (`generation` + `io_gate` fencing при отказе воркера, sync/async recovery), `reconcile.rs` (read-your-own-writes для `load_duo_thread` и `reconcile_chat_list`), `mod.rs` (`HistoryStore`, `HistoryFlushHandle`). Ошибки чтения/повреждения `chat_meta.json` (`ChatMetaLoadError`) не перезаписывают исходный файл пустым состоянием и передаются пользователю. `App::run` делегирует цикл в `run_loop` и гарантирует `cancel_active()` + `shutdown_persistence()` при ошибках отрисовки и терминала, сохраняя обе ошибки. Экспорт Markdown отделён от сериализации потоков.
 - `store/native/` читает журналы AGY в `~/.gemini/antigravity-cli/brain` и Codex в `~/.codex/sessions`. `merge.rs` учитывает роли, позиции синхронизации и сообщения второго агента. Сохраняйте имена полей и значения по умолчанию Serde.
 - Ввод индексируется в символах, срезы Rust требуют байтов, экран использует ширину ячеек. Сохраняйте `LineWrapMeta` вместе со строкой. Пустой якорь прокрутки означает следование за концом ленты.
 - Добавляйте новое событие рядом с его типом и обработчиком. Для окна разделяйте состояние, маршрутизацию и рисование. Для протокола проверяйте JSON, порядок событий и отмену на синтетических данных. Команды проверок приведены в [AGENTS.md](AGENTS.md).

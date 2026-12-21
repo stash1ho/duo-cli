@@ -2,8 +2,10 @@ use crate::store::write_file_atomic;
 use crate::types::ChatListEntry;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -13,11 +15,80 @@ pub(crate) struct ChatMetaStore {
     pub hidden: HashSet<String>,
 }
 
-pub(super) fn load_chat_meta_from(path: &Path) -> ChatMetaStore {
-    let Ok(raw) = fs::read_to_string(path) else {
-        return ChatMetaStore::default();
+#[derive(Debug)]
+pub(crate) enum ChatMetaLoadError {
+    PermissionDenied {
+        path: PathBuf,
+        source: io::Error,
+    },
+    Io {
+        path: PathBuf,
+        source: io::Error,
+    },
+    Corrupt {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+}
+
+impl fmt::Display for ChatMetaLoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PermissionDenied { path, source } => {
+                write!(
+                    f,
+                    "Нет прав доступа к файлу метаданных чатов ({}): {source}",
+                    path.display()
+                )
+            }
+            Self::Io { path, source } => {
+                write!(
+                    f,
+                    "Ошибка чтения файла метаданных чатов ({}): {source}",
+                    path.display()
+                )
+            }
+            Self::Corrupt { path, source } => {
+                write!(
+                    f,
+                    "Файл метаданных чатов повреждён ({}): {source}",
+                    path.display()
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for ChatMetaLoadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::PermissionDenied { source, .. } | Self::Io { source, .. } => Some(source),
+            Self::Corrupt { source, .. } => Some(source),
+        }
+    }
+}
+
+pub(super) fn load_chat_meta_from(path: &Path) -> Result<ChatMetaStore, ChatMetaLoadError> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(ChatMetaStore::default()),
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            return Err(ChatMetaLoadError::PermissionDenied {
+                path: path.to_path_buf(),
+                source: e,
+            });
+        }
+        Err(e) => {
+            return Err(ChatMetaLoadError::Io {
+                path: path.to_path_buf(),
+                source: e,
+            });
+        }
     };
-    serde_json::from_str::<ChatMetaStore>(&raw).unwrap_or_default()
+    serde_json::from_str::<ChatMetaStore>(&raw).map_err(|source| ChatMetaLoadError::Corrupt {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 pub(super) fn save_chat_meta_to(path: &Path, meta: &ChatMetaStore) -> std::io::Result<()> {

@@ -529,9 +529,15 @@ impl App {
             let flush_handle = app.history.flush_handle();
             let paths = app.history.paths().clone();
             tokio::spawn(async move {
-                flush_handle.flush().await;
-                let items = list_all_chats_in(&paths, &agy_bin).await;
-                let _ = ctx.send(AppEvent::ContinueLatestLoaded(items));
+                let flush_res = flush_handle.flush().await;
+                let loaded = list_all_chats_in(&paths, &agy_bin).await;
+                let _ = ctx.send(AppEvent::ContinueLatestLoaded(loaded.items));
+                if let Err(errs) = flush_res {
+                    let _ = ctx.send(AppEvent::SaveError(errs.join("; ")));
+                }
+                if let Some(warning) = loaded.warning {
+                    let _ = ctx.send(AppEvent::SaveError(warning));
+                }
             });
         } else if startup_action == StartupAction::OpenChats {
             app.open_chat_list();
